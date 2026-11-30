@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -56,7 +57,104 @@ func setUpTestDB(t *testing.T) *sql.DB {
 	return db
 }
 
-func CreateTestTask(t *testing.T, route http.Handler) domain.Task {
+func RegisterUser(t *testing.T, route http.Handler) string {
+	t.Helper()
+	email := fmt.Sprintf("test-%d@gmail.com", time.Now().UnixNano())
+	payload := handler.CreateUserRequest{Username: "Test User", Email: email, Password: "1234qwer"}
+	body, mErr := json.Marshal(payload)
+	if mErr != nil {
+		t.Fatalf("error in marshalling: %v", mErr)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/register", bytes.NewBuffer(body))
+	res := httptest.NewRecorder()
+
+	route.ServeHTTP(res, req)
+
+	if res.Code != http.StatusCreated {
+		t.Fatalf("recieve: %v, expect: %v", res.Code, http.StatusCreated)
+	}
+
+	var user handler.UserResponse
+	if err := json.NewDecoder(res.Body).Decode(&user); err != nil {
+		t.Fatalf("не удалось распарсить ответ: %v", err)
+	}
+
+	return user.Email
+}
+
+func LoginUser(t *testing.T, route http.Handler, email string) handler.LoginRespose {
+	t.Helper()
+	payload2 := handler.LoginUserRequest{Email: email, Password: "1234qwer"}
+	body, mErr := json.Marshal(payload2)
+	if mErr != nil {
+		t.Fatalf("error in marshalling: %v", mErr)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewBuffer(body))
+	res := httptest.NewRecorder()
+
+	route.ServeHTTP(res, req)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("recieve: %v, expect: %v", res.Code, http.StatusOK)
+	}
+
+	var logUser handler.LoginRespose
+	if err := json.NewDecoder(res.Body).Decode(&logUser); err != nil {
+		t.Fatalf("не удалось распарсить ответ: %v", err)
+	}
+
+	return logUser
+}
+
+func RegisterAndLoginUser(t *testing.T, route http.Handler) handler.LoginRespose {
+	t.Helper()
+	email := fmt.Sprintf("test-%d@gmail.com", time.Now().UnixNano())
+	payload := handler.CreateUserRequest{Username: "Test User", Email: email, Password: "1234qwer"}
+	body, mErr := json.Marshal(payload)
+	if mErr != nil {
+		t.Fatalf("error in marshalling: %v", mErr)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/register", bytes.NewBuffer(body))
+	res := httptest.NewRecorder()
+
+	route.ServeHTTP(res, req)
+
+	if res.Code != http.StatusCreated {
+		t.Fatalf("recieve: %v, expect: %v", res.Code, http.StatusCreated)
+	}
+
+	var user handler.UserResponse
+	if err := json.NewDecoder(res.Body).Decode(&user); err != nil {
+		t.Fatalf("не удалось распарсить ответ: %v", err)
+	}
+
+	payload2 := handler.LoginUserRequest{Email: user.Email, Password: "1234qwer"}
+	body, mErr = json.Marshal(payload2)
+	if mErr != nil {
+		t.Fatalf("error in marshalling: %v", mErr)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewBuffer(body))
+	res = httptest.NewRecorder()
+
+	route.ServeHTTP(res, req)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("recieve: %v, expect: %v", res.Code, http.StatusOK)
+	}
+
+	var logUser handler.LoginRespose
+	if err := json.NewDecoder(res.Body).Decode(&logUser); err != nil {
+		t.Fatalf("не удалось распарсить ответ: %v", err)
+	}
+
+	return logUser
+}
+
+func CreateTestTask(t *testing.T, route http.Handler) (domain.Task, string) {
 	t.Helper()
 	payload := handler.CreateTaskRequest{Title: "First Task", Description: "10 byn", Importance: 4}
 	body, mErr := json.Marshal(payload)
@@ -66,6 +164,11 @@ func CreateTestTask(t *testing.T, route http.Handler) domain.Task {
 
 	req := httptest.NewRequest(http.MethodPost, "/tasks", bytes.NewBuffer(body))
 	res := httptest.NewRecorder()
+
+	token := RegisterAndLoginUser(t, route)
+	tokenHeader := fmt.Sprintf("Bearer %v", token.AccessToken)
+
+	req.Header.Set("Authorization", tokenHeader)
 
 	route.ServeHTTP(res, req)
 
@@ -81,5 +184,5 @@ func CreateTestTask(t *testing.T, route http.Handler) domain.Task {
 	if err := json.NewDecoder(res.Body).Decode(&task); err != nil {
 		t.Fatalf("не удалось распарсить ответ: %v", err)
 	}
-	return task
+	return task, tokenHeader
 }

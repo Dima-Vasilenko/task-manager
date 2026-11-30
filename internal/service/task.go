@@ -11,17 +11,18 @@ import (
 )
 
 var (
-	ErrIncorrectTask = errors.New("incorrect task args")
-	ErrIncorrectId   = errors.New("incorrect id")
-	ErrTaskNotFound  = errors.New("task not found")
+	ErrIncorrectTask   = errors.New("incorrect task args")
+	ErrIncorrectId     = errors.New("incorrect id")
+	ErrTaskNotFound    = errors.New("task not found")
+	ErrIncorrectUserID = errors.New("incorrect user id")
 )
 
 type TaskRepository interface {
-	GetAll(ctx context.Context) ([]domain.Task, error)
+	GetAll(ctx context.Context, userID int64) ([]domain.Task, error)
 	CreateTask(ctx context.Context, req domain.CreateTaskParams) (domain.Task, error)
-	GetTaskByID(ctx context.Context, id int64) (domain.Task, error)
-	UpdateTaskByID(ctx context.Context, id int64, req domain.UpdateTaskParams) (domain.Task, error)
-	DeleteTaskByID(ctx context.Context, id int64) error
+	GetTaskByID(ctx context.Context, id, userID int64) (domain.Task, error)
+	UpdateTaskByID(ctx context.Context, id, userID int64, req domain.UpdateTaskParams) (domain.Task, error)
+	DeleteTaskByID(ctx context.Context, id, userID int64) error
 }
 
 type TaskService struct {
@@ -34,16 +35,24 @@ func NewTaskService(rep TaskRepository) *TaskService {
 	}
 }
 
-func (s *TaskService) GetAll(ctx context.Context) ([]domain.Task, error) {
-	return s.repo.GetAll(ctx)
+func (s *TaskService) GetAll(ctx context.Context, userID int64) ([]domain.Task, error) {
+	if userID <= 0 {
+		return nil, ErrIncorrectUserID
+	}
+	tasks, err := s.repo.GetAll(ctx, userID)
+	return tasks, err
 }
 
-func (s *TaskService) GetByID(ctx context.Context, id int64) (domain.Task, error) {
+func (s *TaskService) GetByID(ctx context.Context, id, userID int64) (domain.Task, error) {
+	if userID <= 0 {
+		return domain.Task{}, ErrIncorrectUserID
+	}
+
 	if id <= 0 {
 		return domain.Task{}, ErrIncorrectId
 	}
 
-	task, err := s.repo.GetTaskByID(ctx, id)
+	task, err := s.repo.GetTaskByID(ctx, id, userID)
 	if errors.Is(err, repository.ErrTaskNotFound) {
 		return domain.Task{}, ErrTaskNotFound
 	}
@@ -52,6 +61,10 @@ func (s *TaskService) GetByID(ctx context.Context, id int64) (domain.Task, error
 }
 
 func (s *TaskService) Create(ctx context.Context, req domain.CreateTaskParams) (domain.Task, error) {
+	if req.UserID <= 0 {
+		return domain.Task{}, ErrIncorrectUserID
+	}
+
 	if strings.TrimSpace(req.Title) == "" {
 		return domain.Task{}, ErrIncorrectTask
 	}
@@ -63,7 +76,11 @@ func (s *TaskService) Create(ctx context.Context, req domain.CreateTaskParams) (
 	return s.repo.CreateTask(ctx, req)
 }
 
-func (s *TaskService) Update(ctx context.Context, id int64, req domain.UpdateTaskParams) (domain.Task, error) {
+func (s *TaskService) Update(ctx context.Context, id, userID int64, req domain.UpdateTaskParams) (domain.Task, error) {
+	if userID <= 0 {
+		return domain.Task{}, ErrIncorrectUserID
+	}
+
 	if id <= 0 {
 		return domain.Task{}, ErrIncorrectId
 	}
@@ -80,7 +97,7 @@ func (s *TaskService) Update(ctx context.Context, id int64, req domain.UpdateTas
 		return domain.Task{}, fmt.Errorf("incorrect importance %w", ErrIncorrectTask)
 	}
 
-	task, err := s.repo.UpdateTaskByID(ctx, id, req)
+	task, err := s.repo.UpdateTaskByID(ctx, id, userID, req)
 	if errors.Is(err, repository.ErrTaskNotFound) {
 		return domain.Task{}, ErrTaskNotFound
 	}
@@ -88,12 +105,16 @@ func (s *TaskService) Update(ctx context.Context, id int64, req domain.UpdateTas
 	return task, err
 }
 
-func (s *TaskService) Delete(ctx context.Context, id int64) error {
+func (s *TaskService) Delete(ctx context.Context, id, userID int64) error {
+	if userID <= 0 {
+		return ErrIncorrectUserID
+	}
+
 	if id <= 0 {
 		return ErrIncorrectId
 	}
 
-	err := s.repo.DeleteTaskByID(ctx, id)
+	err := s.repo.DeleteTaskByID(ctx, id, userID)
 	if errors.Is(err, repository.ErrNothingToDelete) {
 		return ErrTaskNotFound
 	}

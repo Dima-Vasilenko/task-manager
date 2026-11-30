@@ -5,7 +5,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
+	"time"
 )
 
 func TestIDGeneration(t *testing.T) {
@@ -311,5 +313,93 @@ func TestTwoMiddlewareComposition(t *testing.T) {
 
 	if checker[3] != "A: after" {
 		t.Errorf("checker value: %v, expect: %v", checker[3], "A: after")
+	}
+}
+
+type FakeTokenManger struct {
+}
+
+func (f *FakeTokenManger) GenerateAccessToken(id int64) (string, error) {
+	return strconv.FormatInt(id, 10), nil
+}
+
+func (f *FakeTokenManger) ValidateAccessToken(token string) (int64, error) {
+	return strconv.ParseInt(token, 10, 64)
+}
+
+func (f *FakeTokenManger) GetTTL() time.Duration {
+	return 0
+}
+
+func TestAuthMidlleware(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/hello", nil)
+	req.Header.Set("Authorization", "Bearer 10")
+	res := httptest.NewRecorder()
+
+	var id int64
+	tokenManager := &FakeTokenManger{}
+
+	handler := http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
+
+		id = req.Context().Value(userIDKey).(int64)
+
+	})
+
+	wrappedHandler := AuthMiddleware(tokenManager)(handler)
+
+	wrappedHandler.ServeHTTP(res, req)
+
+	if id != 10 {
+		t.Errorf("recieve: %v, expect: %v", id, 10)
+	}
+}
+
+func TestInvalidAuthMidlleware(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/hello", nil)
+	// req.Header.Set("Authorization", "Bearer 10")
+	res := httptest.NewRecorder()
+
+	tokenManager := &FakeTokenManger{}
+
+	handler := http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
+
+	})
+
+	wrappedHandler := AuthMiddleware(tokenManager)(handler)
+
+	wrappedHandler.ServeHTTP(res, req)
+
+	if res.Code != http.StatusUnauthorized {
+		t.Errorf("recieve: %v, expect: %v", res.Code, http.StatusUnauthorized)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/hello", nil)
+	req.Header.Set("Authorization", " 10")
+	res = httptest.NewRecorder()
+
+	wrappedHandler.ServeHTTP(res, req)
+
+	if res.Code != http.StatusUnauthorized {
+		t.Errorf("recieve: %v, expect: %v", res.Code, http.StatusUnauthorized)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/hello", nil)
+	req.Header.Set("Authorization", "Bearer ")
+	res = httptest.NewRecorder()
+
+	wrappedHandler.ServeHTTP(res, req)
+
+	if res.Code != http.StatusUnauthorized {
+		t.Errorf("recieve: %v, expect: %v", res.Code, http.StatusUnauthorized)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/hello", nil)
+	req.Header.Set("Authorization", "Bearer wewe")
+	res = httptest.NewRecorder()
+
+	wrappedHandler.ServeHTTP(res, req)
+
+	if res.Code != http.StatusUnauthorized {
+		t.Errorf("recieve: %v, expect: %v", res.Code, http.StatusUnauthorized)
 	}
 }

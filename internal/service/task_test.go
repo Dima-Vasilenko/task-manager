@@ -20,12 +20,12 @@ type FakeTaskRepository struct {
 	err error
 }
 
-func (f *FakeTaskRepository) GetAll(ctx context.Context) ([]domain.Task, error) {
+func (f *FakeTaskRepository) GetAll(ctx context.Context, userID int64) ([]domain.Task, error) {
 	f.getAllCalled = true
 	return f.tasks, f.err
 }
 
-func (f *FakeTaskRepository) GetTaskByID(ctx context.Context, id int64) (domain.Task, error) {
+func (f *FakeTaskRepository) GetTaskByID(ctx context.Context, id, userID int64) (domain.Task, error) {
 	f.getByIDCalled = true
 	return domain.Task{}, nil
 }
@@ -35,12 +35,12 @@ func (f *FakeTaskRepository) CreateTask(ctx context.Context, req domain.CreateTa
 	return domain.Task{}, f.err
 }
 
-func (f *FakeTaskRepository) UpdateTaskByID(ctx context.Context, id int64, req domain.UpdateTaskParams) (domain.Task, error) {
+func (f *FakeTaskRepository) UpdateTaskByID(ctx context.Context, id, userID int64, req domain.UpdateTaskParams) (domain.Task, error) {
 	f.updateCalled = true
 	return domain.Task{}, f.err
 }
 
-func (f *FakeTaskRepository) DeleteTaskByID(ctx context.Context, id int64) error {
+func (f *FakeTaskRepository) DeleteTaskByID(ctx context.Context, id, userID int64) error {
 	f.deleteCalled = true
 	return f.err
 }
@@ -60,7 +60,7 @@ func TestTaskService_GetAll(t *testing.T) {
 	}
 	serv := NewTaskService(rep)
 
-	tasks, err := serv.GetAll(ctx)
+	tasks, err := serv.GetAll(ctx, 1)
 
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
@@ -212,7 +212,7 @@ func TestTaskService_Update(t *testing.T) {
 			serv := NewTaskService(rep)
 			params := domain.UpdateTaskParams{Title: &tt.title, Description: &tt.description, Importance: &tt.importance, Completed: &tt.completed}
 
-			_, err := serv.Update(ctx, 1, params)
+			_, err := serv.Update(ctx, 1, 1, params)
 
 			if tt.wantErr {
 				if !errors.Is(err, ErrIncorrectTask) {
@@ -265,7 +265,7 @@ func TestTaskService_GetByID(t *testing.T) {
 			rep := &FakeTaskRepository{}
 			serv := NewTaskService(rep)
 
-			_, err := serv.GetByID(ctx, tt.id)
+			_, err := serv.GetByID(ctx, tt.id, 1)
 
 			if tt.wantErr {
 				if !errors.Is(err, ErrIncorrectId) {
@@ -318,7 +318,7 @@ func TestTaskService_Delete(t *testing.T) {
 			rep := &FakeTaskRepository{}
 			serv := NewTaskService(rep)
 
-			err := serv.Delete(ctx, tt.id)
+			err := serv.Delete(ctx, tt.id, 1)
 
 			if tt.wantErr {
 				if !errors.Is(err, ErrIncorrectId) {

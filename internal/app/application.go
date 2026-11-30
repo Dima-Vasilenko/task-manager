@@ -2,9 +2,12 @@ package app
 
 import (
 	"database/sql"
+	"log"
 	"log/slog"
 	"net/http"
+	"time"
 
+	"github.com/Dima-Vasilenko/task-manager/internal/auth"
 	"github.com/Dima-Vasilenko/task-manager/internal/handler"
 	"github.com/Dima-Vasilenko/task-manager/internal/http/middleware"
 	"github.com/Dima-Vasilenko/task-manager/internal/repository"
@@ -12,44 +15,73 @@ import (
 )
 
 type Application struct {
-	handler *handler.TaskHandler
-	logger  *slog.Logger
+	tasksHandler    *handler.TaskHandler
+	registerHandler *handler.UserHandler
+	logger          *slog.Logger
+	tokenManager    auth.TokenManager
 }
 
-func NewApplication(db *sql.DB, logger *slog.Logger) *Application {
+func NewApplication(db *sql.DB, logger *slog.Logger, manager auth.TokenManager, generator auth.RefreshTokenGenerator, ttl time.Duration) *Application {
 
 	repo := repository.NewTaskRepository(db)
 	taskService := service.NewTaskService(repo)
 
-	return &Application{
-		handler: handler.NewTaskHandler(taskService),
-		logger:  logger,
+	userRepo := repository.NewUserRepository(db)
+	refreshRepo := repository.NewRefreshTokenRepository(db)
+
+	refreshService, err := service.NewRefreshTokenService(refreshRepo, generator, manager, ttl)
+	if err != nil {
+		log.Fatalf("error in creating refresh service: %v", err)
 	}
+	userService := service.NewUserService(userRepo, manager, refreshService)
+
+	return &Application{
+		tasksHandler:    handler.NewTaskHandler(taskService),
+		registerHandler: handler.NewUserHandler(userService, refreshService),
+		logger:          logger,
+		tokenManager:    manager,
+	}
+}
+
+func (a *Application) PrivateRoutes() http.Handler {
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /tasks", a.tasksHandler.TaskHandler)
+	mux.HandleFunc("POST /tasks", a.tasksHandler.CreateTaskHandler)
+	mux.HandleFunc("GET /tasks/{id}", a.tasksHandler.TaskByIDHandler)
+	mux.HandleFunc("PATCH /tasks/{id}", a.tasksHandler.UpdateTaskHandler)
+	mux.HandleFunc("DELETE /tasks/{id}", a.tasksHandler.DeleteTaskHandler)
+	mux.HandleFunc("POST /auth/logout-all", a.registerHandler.LogoutAllHandler)
+
+	return middleware.AuthMiddleware(a.tokenManager)(mux)
 }
 
 func (a *Application) Route() *http.ServeMux {
 
 	mux := http.NewServeMux()
+	handler := a.PrivateRoutes()
 
-	mux.HandleFunc("/", a.handler.AllHandler)
-	mux.HandleFunc("GET /tasks", a.handler.TaskHandler)
-	mux.HandleFunc("POST /tasks", a.handler.CreateTaskHandler)
-	mux.HandleFunc("GET /tasks/{id}", a.handler.TaskByIDHandler)
-	mux.HandleFunc("PATCH /tasks/{id}", a.handler.UpdateTaskHandler)
-	mux.HandleFunc("DELETE /tasks/{id}", a.handler.DeleteTaskHandler)
-	mux.HandleFunc("GET /health", a.handler.HealthHandler)
+	mux.Handle("/tasks", handler)
+	mux.Handle("/tasks/", handler)
+	mux.Handle("/auth/", handler)
+
+	mux.HandleFunc("POST /auth/register", a.registerHandler.CreateUserHandler)
+	mux.HandleFunc("POST /auth/login", a.registerHandler.LoginHandler)
+	mux.HandleFunc("GET /health", a.tasksHandler.HealthHandler)
+	mux.HandleFunc("POST /auth/refresh", a.registerHandler.RefreshHandler)
+	mux.HandleFunc("POST /auth/logout", a.registerHandler.LogoutHandler)
 
 	return mux
 }
 
 func (a *Application) Handler() http.Handler {
-	mux := a.Route()
+	handl := a.Route()
 
-	handle := middleware.Chain(
-		mux,
+	handler := middleware.Chain(
+		handl,
 		middleware.RecoveryMiddleware(a.logger),
 		middleware.RequestIDMiddleware(middleware.GenerateRequestID),
 		middleware.LoggingMiddleware(a.logger),
 	)
-	return handle
+	return handler
 }

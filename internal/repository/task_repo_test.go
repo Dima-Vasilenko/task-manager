@@ -8,6 +8,7 @@ import (
 	"os"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/Dima-Vasilenko/task-manager/internal/domain"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -47,6 +48,11 @@ func setUpTestDB(t *testing.T) *sql.DB {
 	_, errClear := db.ExecContext(ctx, "TRUNCATE TABLE app.tasks RESTART IDENTITY CASCADE")
 	if errClear != nil {
 		t.Errorf("can't clear table %v", err)
+	}
+
+	_, errClearRefresh := db.ExecContext(ctx, "TRUNCATE TABLE app.refresh_tokens RESTART IDENTITY CASCADE")
+	if errClearRefresh != nil {
+		t.Errorf("can't clear table %v", errClearRefresh)
 	}
 
 	return db
@@ -97,7 +103,7 @@ func TestGetTaskByID(t *testing.T) {
 		t.Fatalf("error in proccess of creating task: %v", err)
 	}
 
-	getTask, err := repo.GetTaskByID(ctx, task.ID)
+	getTask, err := repo.GetTaskByID(ctx, task.ID, 1)
 	if err != nil {
 		t.Fatalf("error in proccess of getting task by id: %v", err)
 	}
@@ -114,7 +120,7 @@ func TestGetTaskByIncorrectID(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, errGet := repo.GetTaskByID(ctx, 99999)
+	_, errGet := repo.GetTaskByID(ctx, 99999, 1)
 	if !errors.Is(errGet, ErrTaskNotFound) {
 		t.Errorf("task with such id shouldn't be in table")
 	}
@@ -140,7 +146,7 @@ func TestGetAllTasks(t *testing.T) {
 		t.Fatalf("error in proccess of creating task: %v", err)
 	}
 
-	getTask, err := repo.GetAll(ctx)
+	getTask, err := repo.GetAll(ctx, 1)
 	if err != nil {
 		t.Fatalf("error in getting all tasks: %v", err)
 	}
@@ -161,7 +167,7 @@ func TestGetEmptyTasks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	getTask, err := repo.GetAll(ctx)
+	getTask, err := repo.GetAll(ctx, 1)
 	if err != nil {
 		t.Fatalf("error in getting all tasks: %v", err)
 	}
@@ -191,7 +197,7 @@ func TestUpdateTask(t *testing.T) {
 		t.Errorf("failde to create task: %v", err)
 	}
 
-	upgradedTask, err := repo.UpdateTaskByID(ctx, task.ID, reqUp)
+	upgradedTask, err := repo.UpdateTaskByID(ctx, task.ID, 1, reqUp)
 	if err != nil {
 		t.Fatalf("error in upgreding task: %v", err)
 	}
@@ -235,7 +241,7 @@ func TestUpdateCompletedFalse(t *testing.T) {
 		t.Errorf("failde to create task: %v", err)
 	}
 
-	upgradedTask, err := repo.UpdateTaskByID(ctx, task.ID, reqUp)
+	upgradedTask, err := repo.UpdateTaskByID(ctx, task.ID, 1, reqUp)
 	if err != nil {
 		t.Fatalf("error in upgreding task: %v", err)
 	}
@@ -244,7 +250,7 @@ func TestUpdateCompletedFalse(t *testing.T) {
 		t.Errorf("get: %v, expect: %v", upgradedTask.Completed, completence1)
 	}
 
-	upgradedTask2, err := repo.UpdateTaskByID(ctx, task.ID, reqUp2)
+	upgradedTask2, err := repo.UpdateTaskByID(ctx, task.ID, 1, reqUp2)
 	if err != nil {
 		t.Fatalf("error in upgreding task: %v", err)
 	}
@@ -273,7 +279,7 @@ func TestUpdateMultipleFields(t *testing.T) {
 		t.Errorf("failde to create task: %v", err)
 	}
 
-	upgradedTask, err := repo.UpdateTaskByID(ctx, task.ID, reqUp)
+	upgradedTask, err := repo.UpdateTaskByID(ctx, task.ID, 1, reqUp)
 	if err != nil {
 		t.Fatalf("error in upgreding task: %v", err)
 	}
@@ -309,7 +315,7 @@ func TestUpdateInvalidIDTask(t *testing.T) {
 
 	reqUp := domain.UpdateTaskParams{Completed: &completence}
 
-	_, err := repo.UpdateTaskByID(ctx, 9999, reqUp)
+	_, err := repo.UpdateTaskByID(ctx, 9999, 1, reqUp)
 	if !errors.Is(err, ErrTaskNotFound) {
 		t.Errorf("task with such id shouldn't be in table")
 	}
@@ -329,7 +335,7 @@ func TestDeleteTask(t *testing.T) {
 		t.Errorf("failde to create task: %v", err)
 	}
 
-	errDel := repo.DeleteTaskByID(ctx, task.ID)
+	errDel := repo.DeleteTaskByID(ctx, task.ID, 1)
 	if errors.Is(errDel, ErrNothingToDelete) {
 		t.Errorf("err in deliting: %v", errDel)
 	}
@@ -338,8 +344,57 @@ func TestDeleteTask(t *testing.T) {
 		t.Fatalf("error in delliting task: %v", errDel)
 	}
 
-	err2 := repo.DeleteTaskByID(ctx, task.ID)
+	err2 := repo.DeleteTaskByID(ctx, task.ID, 1)
 	if !errors.Is(err2, ErrNothingToDelete) {
 		t.Errorf("expected such error: %v,  with deliting", err2)
+	}
+}
+
+func TestCreatingToken(t *testing.T) {
+	db := setUpTestDB(t)
+	repo := NewRefreshTokenRepository(db)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tm := time.Now().Add(time.Hour)
+	req := domain.CreateRefreshTokenParams{UserID: 1, SessionID: uuid.New(), TokenHash: "hash", ExpiresAt: tm}
+
+	token, err := repo.Create(ctx, req)
+	if err != nil {
+		t.Fatalf("error in creating task: %v", err)
+	}
+
+	if token.UserID != 1 {
+		t.Errorf("recieve: %v, expect: %v", token.UserID, 1)
+	}
+
+	if token.TokenHash != "hash" {
+		t.Errorf("recieve: %v, expect: %v", token.TokenHash, "hash")
+	}
+}
+
+func TestGetingTokenByHash(t *testing.T) {
+	db := setUpTestDB(t)
+	repo := NewRefreshTokenRepository(db)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tm := time.Now().Add(time.Hour)
+	req := domain.CreateRefreshTokenParams{UserID: 1, SessionID: uuid.New(), TokenHash: "hash", ExpiresAt: tm}
+
+	token, err := repo.Create(ctx, req)
+	if err != nil {
+		t.Fatalf("error in creating task: %v", err)
+	}
+
+	tokenFromBD, err := repo.GetByHash(ctx, token.TokenHash)
+	if err != nil {
+		t.Fatalf("error in searching task: %v", err)
+	}
+
+	if token != tokenFromBD {
+		t.Errorf("expect equlins of tokens")
 	}
 }

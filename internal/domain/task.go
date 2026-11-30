@@ -12,6 +12,7 @@ type CreateTaskParams struct {
 	Title       string
 	Description string
 	Importance  int
+	UserID      int64
 }
 
 type UpdateTaskParams struct {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Dima-Vasilenko/task-manager/internal/app"
+	"github.com/Dima-Vasilenko/task-manager/internal/auth"
 	"github.com/Dima-Vasilenko/task-manager/internal/config"
 	"github.com/Dima-Vasilenko/task-manager/internal/http/middleware"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -51,7 +52,13 @@ func main() {
 	db.SetConnMaxIdleTime(2 * time.Minute)
 
 	logger := middleware.New(slog.LevelInfo)
-	app := app.NewApplication(db, logger)
+	manager, err := auth.NewJWTManager([]byte(config.JWTSecret), "task-manager", time.Minute*15)
+	if err != nil {
+		log.Fatal("error in creating jwt manager, ", err)
+	}
+
+	generator := auth.NewRefreshTokenManager()
+	app := app.NewApplication(db, logger, manager, generator, config.TTL)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

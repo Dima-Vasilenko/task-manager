@@ -25,12 +25,12 @@ type FakeTaskService struct {
 	deleteCalled  bool
 }
 
-func (f *FakeTaskService) GetAll(ctx context.Context) ([]domain.Task, error) {
+func (f *FakeTaskService) GetAll(ctx context.Context, userID int64) ([]domain.Task, error) {
 	f.getAllCalled = true
 	return f.tasks, f.err
 }
 
-func (f *FakeTaskService) GetByID(ctx context.Context, id int64) (domain.Task, error) {
+func (f *FakeTaskService) GetByID(ctx context.Context, id, userID int64) (domain.Task, error) {
 	f.getByIDCalled = true
 	index := slices.IndexFunc(f.tasks, func(t domain.Task) bool {
 		return t.ID == id
@@ -53,7 +53,7 @@ func (f *FakeTaskService) Create(ctx context.Context, req domain.CreateTaskParam
 	return f.tasks[len(f.tasks)-1], f.err
 }
 
-func (f *FakeTaskService) Update(ctx context.Context, id int64, req domain.UpdateTaskParams) (domain.Task, error) {
+func (f *FakeTaskService) Update(ctx context.Context, id, userID int64, req domain.UpdateTaskParams) (domain.Task, error) {
 	f.updateCalled = true
 	index := slices.IndexFunc(f.tasks, func(t domain.Task) bool {
 		return t.ID == id
@@ -77,7 +77,7 @@ func (f *FakeTaskService) Update(ctx context.Context, id int64, req domain.Updat
 	return *task, f.err
 }
 
-func (f *FakeTaskService) Delete(ctx context.Context, id int64) error {
+func (f *FakeTaskService) Delete(ctx context.Context, id, userID int64) error {
 	f.deleteCalled = true
 	index := slices.IndexFunc(f.tasks, func(t domain.Task) bool {
 		return t.ID == id

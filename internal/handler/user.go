@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"time"
+	"uuid"
 
 	"github.com/Dima-Vasilenko/task-manager/internal/domain"
 	"github.com/Dima-Vasilenko/task-manager/internal/http/middleware"
@@ -58,7 +60,7 @@ type UserService interface {
 }
 
 type RevokeService interface {
-	Rotate(ctx context.Context, plainToken string) (service.TokenPair, error)
+	Rotate(ctx context.Context, plainToken string, key uuid.UUID) (service.TokenPair, error)
 	Logout(ctx context.Context, plainToken string) error
 	LogoutAll(ctx context.Context, userID int64) error
 }
@@ -215,8 +217,27 @@ func (u *UserHandler) RefreshHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	revokeResult, err := u.revokeService.Rotate(ctx, plainRefreshToken.RefreshToken)
-	if errors.Is(err, service.ErrInvalidToken) {
+	idempotencyKey, err := uuid.Parse(r.Header.Get("Idempotency-Key"))
+	if err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	fmt.Println("ERROR in HANDLER BEFORE: ", err)
+
+	revokeResult, err := u.revokeService.Rotate(ctx, plainRefreshToken.RefreshToken, idempotencyKey)
+	fmt.Println("ERROR in HANDLER: ", err)
+
+	if errors.Is(err, service.ErrInvalidToken) || errors.Is(err, service.ErrInvalidUserID) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+
+	if errors.Is(err, service.ErrRequestConflict) {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+
+	if errors.Is(err, service.ErrIdempotencyExpires) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -262,11 +283,15 @@ func (u *UserHandler) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	fmt.Println("OOKKKOOKKK")
+
 	err := u.revokeService.Logout(ctx, plainRefreshToken.RefreshToken)
-	if errors.Is(err, service.ErrInvalidToken) {
+	if errors.Is(err, service.ErrInvalidToken) || errors.Is(err, service.ErrInvalidUserID) {
 		http.Error(w, "bad request", http.StatusUnauthorized)
 		return
 	}
+
+	fmt.Println("ERRR :", err)
 
 	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)

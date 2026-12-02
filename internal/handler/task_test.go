@@ -9,8 +9,11 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/Dima-Vasilenko/task-manager/internal/auth"
 	"github.com/Dima-Vasilenko/task-manager/internal/domain"
+	"github.com/Dima-Vasilenko/task-manager/internal/http/middleware"
 )
 
 type FakeTaskService struct {
@@ -111,13 +114,31 @@ func CreateService() *FakeTaskService {
 }
 
 func TestTaskHandler_GetAll(t *testing.T) {
+	secret := "fGv7lFiJ9g6j4ZFluC8/ruuOofzFuSfvFe7AePDjePs="
+	manager, err := auth.NewJWTManager([]byte(secret), "task-manager", time.Minute*15)
+	if err != nil {
+		t.Errorf("creating manager: %v", err)
+	}
+	token, err := manager.GenerateAccessToken(1)
+	if err != nil {
+		t.Errorf("generating token: %v", err)
+	}
+	tokenHeader := fmt.Sprintf("Bearer %v", token)
 	req := httptest.NewRequest(http.MethodGet, "/tasks", nil)
+	req.Header.Add("Authorization", tokenHeader)
 	res := httptest.NewRecorder()
 
 	serv := CreateService()
-	handl := NewTaskHandler(serv)
+	handler := NewTaskHandler(serv)
+	tasksMux := http.NewServeMux()
 
-	handl.TaskHandler(res, req)
+	tasksMux.HandleFunc("GET /tasks", handler.TaskHandler)
+
+	wrappedHandler := middleware.AuthMiddleware(manager)(tasksMux)
+
+	wrappedHandler.ServeHTTP(res, req)
+
+	fmt.Println(res.Body)
 
 	if res.Code != http.StatusOK {
 		t.Errorf("status %v, required %v", res.Code, http.StatusOK)
@@ -142,14 +163,23 @@ func TestTaskHandler_GetAll(t *testing.T) {
 }
 
 func TestTaskHandler_GetByID(t *testing.T) {
+	secret := "fGv7lFiJ9g6j4ZFluC8/ruuOofzFuSfvFe7AePDjePs="
+	manager, err := auth.NewJWTManager([]byte(secret), "task-manager", time.Minute*15)
+	if err != nil {
+		t.Errorf("creating manager: %v", err)
+	}
+	token, err := manager.GenerateAccessToken(6)
+	tokenHeader := fmt.Sprintf("Bearer %v", token)
 	req := httptest.NewRequest(http.MethodGet, "/tasks/6", nil)
+	req.Header.Set("Authorization", tokenHeader)
 	req.SetPathValue("id", "6")
 	res := httptest.NewRecorder()
 
 	serv := CreateService()
 	handl := NewTaskHandler(serv)
 
-	handl.TaskByIDHandler(res, req)
+	wrappedHendler := middleware.AuthMiddleware(manager)(http.HandlerFunc(handl.TaskByIDHandler))
+	wrappedHendler.ServeHTTP(res, req)
 
 	if res.Code != http.StatusOK {
 		t.Errorf("status %v, required %v", res.Code, http.StatusOK)
@@ -174,13 +204,23 @@ func TestTaskHandler_Create(t *testing.T) {
 	payload := CreateTaskRequest{Title: "Buy milk", Description: "10 byn", Importance: 4}
 	body, _ := json.Marshal(payload)
 
+	secret := "fGv7lFiJ9g6j4ZFluC8/ruuOofzFuSfvFe7AePDjePs="
+	manager, err := auth.NewJWTManager([]byte(secret), "task-manager", time.Minute*15)
+	if err != nil {
+		t.Errorf("creating manager: %v", err)
+	}
+	token, err := manager.GenerateAccessToken(6)
+	tokenHeader := fmt.Sprintf("Bearer %v", token)
+
 	req := httptest.NewRequest(http.MethodPost, "/tasks", bytes.NewBuffer(body))
+	req.Header.Set("Authorization", tokenHeader)
 	res := httptest.NewRecorder()
 
 	serv := CreateService()
 	handl := NewTaskHandler(serv)
 
-	handl.CreateTaskHandler(res, req)
+	wrappedHendler := middleware.AuthMiddleware(manager)(http.HandlerFunc(handl.CreateTaskHandler))
+	wrappedHendler.ServeHTTP(res, req)
 
 	if res.Code != http.StatusCreated {
 		t.Errorf("status %v, required %v", res.Code, http.StatusCreated)
@@ -204,13 +244,23 @@ func TestTaskHandler_Create(t *testing.T) {
 }
 
 func TestTaskHandler_CreateInvalidJson(t *testing.T) {
+	secret := "fGv7lFiJ9g6j4ZFluC8/ruuOofzFuSfvFe7AePDjePs="
+	manager, err := auth.NewJWTManager([]byte(secret), "task-manager", time.Minute*15)
+	if err != nil {
+		t.Errorf("creating manager: %v", err)
+	}
+	token, err := manager.GenerateAccessToken(6)
+	tokenHeader := fmt.Sprintf("Bearer %v", token)
+
 	req := httptest.NewRequest(http.MethodPost, "/tasks", bytes.NewBuffer([]byte("lojddksjgojsd;lfgjl;sjdg")))
+	req.Header.Set("Authorization", tokenHeader)
 	res := httptest.NewRecorder()
 
 	serv := CreateService()
 	handl := NewTaskHandler(serv)
 
-	handl.CreateTaskHandler(res, req)
+	wrappedHendler := middleware.AuthMiddleware(manager)(http.HandlerFunc(handl.CreateTaskHandler))
+	wrappedHendler.ServeHTTP(res, req)
 
 	if res.Code != http.StatusBadRequest {
 		t.Errorf("status %v, required %v", res.Code, http.StatusBadRequest)
@@ -222,14 +272,25 @@ func TestTaskHandler_Update(t *testing.T) {
 	importance := 9
 	taskReq := UpdateTaskRequest{Title: &title, Importance: &importance}
 	body, _ := json.Marshal(taskReq)
+
+	secret := "fGv7lFiJ9g6j4ZFluC8/ruuOofzFuSfvFe7AePDjePs="
+	manager, err := auth.NewJWTManager([]byte(secret), "task-manager", time.Minute*15)
+	if err != nil {
+		t.Errorf("creating manager: %v", err)
+	}
+	token, err := manager.GenerateAccessToken(6)
+	tokenHeader := fmt.Sprintf("Bearer %v", token)
+
 	req := httptest.NewRequest(http.MethodPatch, "/tasks/1", bytes.NewBuffer(body))
 	req.SetPathValue("id", "1")
+	req.Header.Set("Authorization", tokenHeader)
 	res := httptest.NewRecorder()
 
 	serv := CreateService()
 	handl := NewTaskHandler(serv)
 
-	handl.UpdateTaskHandler(res, req)
+	wrappedHendler := middleware.AuthMiddleware(manager)(http.HandlerFunc(handl.UpdateTaskHandler))
+	wrappedHendler.ServeHTTP(res, req)
 
 	if res.Code != http.StatusOK {
 		t.Errorf("status %v, required %v", res.Code, http.StatusOK)
@@ -262,14 +323,25 @@ func TestTaskHandler_UpdateInvalidID(t *testing.T) {
 	importance := 9
 	taskReq := UpdateTaskRequest{Title: &title, Importance: &importance}
 	body, _ := json.Marshal(taskReq)
+
+	secret := "fGv7lFiJ9g6j4ZFluC8/ruuOofzFuSfvFe7AePDjePs="
+	manager, err := auth.NewJWTManager([]byte(secret), "task-manager", time.Minute*15)
+	if err != nil {
+		t.Errorf("creating manager: %v", err)
+	}
+	token, err := manager.GenerateAccessToken(6)
+	tokenHeader := fmt.Sprintf("Bearer %v", token)
+
 	req := httptest.NewRequest(http.MethodPatch, "/tasks/1", bytes.NewBuffer(body))
 	req.SetPathValue("id", "abc")
+	req.Header.Set("Authorization", tokenHeader)
 	res := httptest.NewRecorder()
 
 	serv := CreateService()
 	handl := NewTaskHandler(serv)
 
-	handl.UpdateTaskHandler(res, req)
+	wrappedHendler := middleware.AuthMiddleware(manager)(http.HandlerFunc(handl.UpdateTaskHandler))
+	wrappedHendler.ServeHTTP(res, req)
 
 	if res.Code != http.StatusBadRequest {
 		t.Errorf("status %v, required %v", res.Code, http.StatusBadRequest)
@@ -277,14 +349,24 @@ func TestTaskHandler_UpdateInvalidID(t *testing.T) {
 }
 
 func TestTaskHandler_Delete(t *testing.T) {
+	secret := "fGv7lFiJ9g6j4ZFluC8/ruuOofzFuSfvFe7AePDjePs="
+	manager, err := auth.NewJWTManager([]byte(secret), "task-manager", time.Minute*15)
+	if err != nil {
+		t.Errorf("creating manager: %v", err)
+	}
+	token, err := manager.GenerateAccessToken(6)
+	tokenHeader := fmt.Sprintf("Bearer %v", token)
+
 	req := httptest.NewRequest(http.MethodDelete, "/tasks/1", nil)
 	req.SetPathValue("id", "1")
+	req.Header.Set("Authorization", tokenHeader)
 	res := httptest.NewRecorder()
 
 	serv := CreateService()
 	handl := NewTaskHandler(serv)
 
-	handl.DeleteTaskHandler(res, req)
+	wrappedHendler := middleware.AuthMiddleware(manager)(http.HandlerFunc(handl.DeleteTaskHandler))
+	wrappedHendler.ServeHTTP(res, req)
 
 	if res.Code != http.StatusNoContent {
 		t.Errorf("status %v, required %v", res.Code, http.StatusNoContent)

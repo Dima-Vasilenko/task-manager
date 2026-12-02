@@ -61,11 +61,14 @@ func setUpTestDB(t *testing.T) *sql.DB {
 func TestCreateTask(t *testing.T) {
 	db := setUpTestDB(t)
 	repo := NewTaskRepository(db)
+	userRepo := NewUserRepository(db)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5}
+	userReq := domain.CreateUserParams{Username: "user1", Email: "user@gmail.com", PasswordHash: "1234qwer"}
+	userRepo.CreateUser(ctx, userReq)
+	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5, UserID: 1}
 
 	task, err := repo.CreateTask(ctx, req)
 	if err != nil {
@@ -92,11 +95,14 @@ func TestCreateTask(t *testing.T) {
 func TestGetTaskByID(t *testing.T) {
 	db := setUpTestDB(t)
 	repo := NewTaskRepository(db)
+	userRepo := NewUserRepository(db)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5}
+	userReq := domain.CreateUserParams{Username: "user1", Email: "user@gmail.com", PasswordHash: "1234qwer"}
+	userRepo.CreateUser(ctx, userReq)
+	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5, UserID: 1}
 
 	task, err := repo.CreateTask(ctx, req)
 	if err != nil {
@@ -129,12 +135,15 @@ func TestGetTaskByIncorrectID(t *testing.T) {
 func TestGetAllTasks(t *testing.T) {
 	db := setUpTestDB(t)
 	repo := NewTaskRepository(db)
+	userRepo := NewUserRepository(db)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5}
-	req2 := domain.CreateTaskParams{Title: "New task2", Description: "New description2", Importance: 6}
+	userReq := domain.CreateUserParams{Username: "user1", Email: "user@gmail.com", PasswordHash: "1234qwer"}
+	userRepo.CreateUser(ctx, userReq)
+	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5, UserID: 1}
+	req2 := domain.CreateTaskParams{Title: "New task2", Description: "New description2", Importance: 6, UserID: 1}
 
 	task, err := repo.CreateTask(ctx, req)
 	if err != nil {
@@ -184,12 +193,16 @@ func TestGetEmptyTasks(t *testing.T) {
 func TestUpdateTask(t *testing.T) {
 	db := setUpTestDB(t)
 	repo := NewTaskRepository(db)
+	userRepo := NewUserRepository(db)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
 	completence := true
 
-	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5}
+	userReq := domain.CreateUserParams{Username: "user1", Email: "user@gmail.com", PasswordHash: "1234qwer"}
+	userRepo.CreateUser(ctx, userReq)
+	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5, UserID: 1}
 	reqUp := domain.UpdateTaskParams{Completed: &completence}
 
 	task, err := repo.CreateTask(ctx, req)
@@ -226,13 +239,18 @@ func TestUpdateTask(t *testing.T) {
 func TestUpdateCompletedFalse(t *testing.T) {
 	db := setUpTestDB(t)
 	repo := NewTaskRepository(db)
+	userRepo := NewUserRepository(db)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
+	userReq := domain.CreateUserParams{Username: "user1", Email: "user@gmail.com", PasswordHash: "1234qwer"}
+	userRepo.CreateUser(ctx, userReq)
+	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5, UserID: 1}
+
 	completence1 := true
 	completence2 := false
 
-	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5}
 	reqUp := domain.UpdateTaskParams{Completed: &completence1}
 	reqUp2 := domain.UpdateTaskParams{Completed: &completence2}
 
@@ -263,15 +281,20 @@ func TestUpdateCompletedFalse(t *testing.T) {
 func TestUpdateMultipleFields(t *testing.T) {
 	db := setUpTestDB(t)
 	repo := NewTaskRepository(db)
+	userRepo := NewUserRepository(db)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
+	completence := true
+
+	userReq := domain.CreateUserParams{Username: "user1", Email: "user@gmail.com", PasswordHash: "1234qwer"}
+	userRepo.CreateUser(ctx, userReq)
+	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5, UserID: 1}
+
 	title := "Changed title"
 	description := "Changed description"
 	importance := 10
-	completence := true
-
-	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5}
 	reqUp := domain.UpdateTaskParams{Title: &title, Description: &description, Importance: &importance, Completed: &completence}
 
 	task, err := repo.CreateTask(ctx, req)
@@ -324,11 +347,14 @@ func TestUpdateInvalidIDTask(t *testing.T) {
 func TestDeleteTask(t *testing.T) {
 	db := setUpTestDB(t)
 	repo := NewTaskRepository(db)
+	userRepo := NewUserRepository(db)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5}
+	userReq := domain.CreateUserParams{Username: "user1", Email: "user@gmail.com", PasswordHash: "1234qwer"}
+	userRepo.CreateUser(ctx, userReq)
+	req := domain.CreateTaskParams{Title: "New task", Description: "New description", Importance: 5, UserID: 1}
 
 	task, err := repo.CreateTask(ctx, req)
 	if err != nil {

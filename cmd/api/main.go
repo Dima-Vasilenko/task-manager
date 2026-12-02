@@ -58,7 +58,7 @@ func main() {
 	}
 
 	generator := auth.NewRefreshTokenManager()
-	app := app.NewApplication(db, logger, manager, generator, config.TTL)
+	app := app.NewApplication(db, logger, manager, generator, config.TTL, config.EncryptionKey, config.IdempotencyTTL)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

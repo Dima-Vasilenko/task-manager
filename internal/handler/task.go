@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -66,11 +67,17 @@ func (h *TaskHandler) TaskHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
+	fmt.Println("In handler")
+
 	userID, ok := middleware.GetUerID(ctx)
+	fmt.Println(userID)
+
 	if !ok {
 		http.Error(w, "Internal Server error", http.StatusInternalServerError)
 		return
 	}
+
+	fmt.Println("Get user")
 
 	tasks, err := h.service.GetAll(ctx, userID)
 	if errors.Is(err, service.ErrTaskNotFound) {
@@ -201,12 +208,12 @@ func (h *TaskHandler) UpdateTaskHandler(w http.ResponseWriter, r *http.Request) 
 
 	task, errUpdate := h.service.Update(ctx, id, userID, updateReq)
 	if errors.Is(errUpdate, service.ErrIncorrectTask) {
-		http.Error(w, "incorrect request", http.StatusBadRequest)
+		http.Error(w, "incorrect request", http.StatusNotFound)
 		return
 	}
 
 	if errors.Is(errUpdate, service.ErrIncorrectId) {
-		http.Error(w, "incorrect request", http.StatusBadRequest)
+		http.Error(w, "incorrect request", http.StatusNotFound)
 		return
 	}
 

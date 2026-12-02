@@ -7,10 +7,12 @@ import (
 )
 
 type Config struct {
-	Port        string
-	DatabaseURL string
-	JWTSecret   string
-	TTL         time.Duration
+	Port           string
+	DatabaseURL    string
+	JWTSecret      string
+	TTL            time.Duration
+	EncryptionKey  string
+	IdempotencyTTL time.Duration
 }
 
 func Load() (Config, error) {
@@ -34,10 +36,22 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("dont found REFRESH_TOKEN_TLL environment")
 	}
 
+	key := os.Getenv("ENCRYPT_KEY")
+	if jwtSecret == "" {
+		return Config{}, fmt.Errorf("dont found ENCRYPT_KEY environment")
+	}
+
+	iTTL, err := time.ParseDuration(os.Getenv("IDEMPOTENCY_KEY_TTL"))
+	if err != nil {
+		return Config{}, fmt.Errorf("dont found IDEMPOTENCY_KEY_TTL environment")
+	}
+
 	return Config{
-		Port:        port,
-		DatabaseURL: dbUrl,
-		JWTSecret:   jwtSecret,
-		TTL:         ttl,
+		Port:           port,
+		DatabaseURL:    dbUrl,
+		JWTSecret:      jwtSecret,
+		TTL:            ttl,
+		EncryptionKey:  key,
+		IdempotencyTTL: iTTL,
 	}, nil
 }

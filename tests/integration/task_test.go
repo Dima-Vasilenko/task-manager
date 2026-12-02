@@ -24,7 +24,7 @@ import (
 	"github.com/Dima-Vasilenko/task-manager/internal/http/middleware"
 )
 
-func TestConcurrentRefreshRotation(t *testing.T) {
+func TestConcurrentIdempotancyRequest(t *testing.T) {
 	var wg sync.WaitGroup
 	db := setUpTestDB(t)
 	logger := middleware.New(slog.LevelInfo)
@@ -33,7 +33,8 @@ func TestConcurrentRefreshRotation(t *testing.T) {
 		log.Fatal("error in creating jwt manager, ", errL)
 	}
 	generator := auth.NewRefreshTokenManager()
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour))
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
 
 	route := app.Handler()
 	loginRes := RegisterAndLoginUser(t, route)
@@ -42,9 +43,206 @@ func TestConcurrentRefreshRotation(t *testing.T) {
 	if mErr != nil {
 		t.Fatalf("error in marshalling: %v", mErr)
 	}
+	uuidKey := uuid.New().String()
 	req := httptest.NewRequest(http.MethodPost, "/auth/refresh", bytes.NewBuffer(body))
+	req.Header.Set("Idempotency-Key", uuidKey)
 	res := httptest.NewRecorder()
 	req2 := httptest.NewRequest(http.MethodPost, "/auth/refresh", bytes.NewBuffer(body))
+	req2.Header.Set("Idempotency-Key", uuidKey)
+	res2 := httptest.NewRecorder()
+
+	start := make(chan struct{})
+	ready := make(chan struct{}, 2)
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ready <- struct{}{}
+		<-start
+		route.ServeHTTP(res, req)
+	}()
+	go func() {
+		defer wg.Done()
+		ready <- struct{}{}
+		<-start
+		route.ServeHTTP(res2, req2)
+	}()
+
+	<-ready
+	<-ready
+	close(start)
+	wg.Wait()
+
+	var response1, response2 handler.RevokeResponse
+	if res.Code != http.StatusCreated {
+		t.Fatalf("first request: got status %d, want %d; body: %s",
+			res.Code, http.StatusCreated, res.Body.String())
+	}
+	if res2.Code != http.StatusCreated {
+		t.Fatalf("first request: got status %d, want %d; body: %s",
+			res2.Code, http.StatusCreated, res2.Body.String())
+	}
+
+	if err := json.NewDecoder(res.Body).Decode(&response1); err != nil {
+		t.Fatalf("error in marshaling success request")
+	}
+
+	if err := json.NewDecoder(res2.Body).Decode(&response2); err != nil {
+		t.Fatalf("error in marshaling success request")
+	}
+
+	if response1.AccessToken != response2.AccessToken {
+		t.Errorf("expect equlince of responses")
+	}
+
+	if response1.RefreshToken != response2.RefreshToken {
+		t.Errorf("expect equlince of responses")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var token domain.RefreshToken
+	tokenHash := generator.Hash(loginRes.RefreshToken)
+	errSelect := db.QueryRowContext(ctx, `SELECT id, user_id, session_id, refresh_hash, created_at, expires_at, revoked_at, replaced_by_id
+				FROM app.refresh_tokens
+				WHERE refresh_hash = $1`, tokenHash).Scan(&token.ID, &token.UserID, &token.SessionID, &token.TokenHash, &token.CreatedAt, &token.ExpiresAt, &token.RevokedAt, &token.ReplacedByID)
+	if errSelect != nil {
+		t.Fatalf("error in getting token from db: %v", errSelect)
+	}
+
+	if token.RevokedAt == nil {
+		t.Errorf("expect that source token NOT will be revoked!")
+	}
+
+	if token.ReplacedByID == nil {
+		t.Errorf("expect that source token NOT will be raplaced!")
+	}
+
+	var tokenNew domain.RefreshToken
+	tokenHash = generator.Hash(response1.RefreshToken)
+	errSelect = db.QueryRowContext(ctx, `SELECT id, user_id, session_id, refresh_hash, created_at, expires_at, revoked_at, replaced_by_id
+				FROM app.refresh_tokens
+				WHERE refresh_hash = $1`, tokenHash).Scan(&tokenNew.ID, &tokenNew.UserID, &tokenNew.SessionID, &tokenNew.TokenHash, &tokenNew.CreatedAt, &tokenNew.ExpiresAt, &tokenNew.RevokedAt, &tokenNew.ReplacedByID)
+	if errSelect != nil {
+		t.Fatalf("error in getting new token from db: %v", errSelect)
+	}
+}
+
+func TestIdempotencyKeyRequestConflict(t *testing.T) {
+	db := setUpTestDB(t)
+	logger := middleware.New(slog.LevelInfo)
+	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
+	if errL != nil {
+		t.Fatalf("error in creating jwt manager, %v", errL)
+	}
+	generator := auth.NewRefreshTokenManager()
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+
+	route := app.Handler()
+	loginRes := RegisterAndLoginUser(t, route)
+	request := handler.RefreshRequest{RefreshToken: loginRes.RefreshToken}
+	body, mErr := json.Marshal(request)
+	if mErr != nil {
+		t.Fatalf("error in marshalling: %v", mErr)
+	}
+	key1 := uuid.New().String()
+	req := httptest.NewRequest(http.MethodPost, "/auth/refresh", bytes.NewBuffer(body))
+	req.Header.Set("Idempotency-Key", key1)
+	res := httptest.NewRecorder()
+
+	route.ServeHTTP(res, req)
+
+	var successRevoke handler.RevokeResponse
+	if res.Code != http.StatusCreated {
+		t.Fatalf("recieve: %v, expect: %v", res.Code, http.StatusCreated)
+	}
+
+	if err := json.NewDecoder(res.Body).Decode(&successRevoke); err != nil {
+		t.Fatalf("error in marshaling success request")
+	}
+
+	request2 := handler.RefreshRequest{RefreshToken: successRevoke.RefreshToken}
+	body2, _ := json.Marshal(request2)
+
+	req2 := httptest.NewRequest(http.MethodPost, "/auth/refresh", bytes.NewBuffer(body2))
+	req2.Header.Set("Idempotency-Key", key1)
+	res2 := httptest.NewRecorder()
+
+	route.ServeHTTP(res2, req2)
+
+	if res2.Code != http.StatusBadRequest {
+		if res.Code != http.StatusBadRequest {
+			t.Fatalf("recieve: %v, expect: %v", res2.Code, http.StatusBadRequest)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var token domain.RefreshToken
+	tokenHash := generator.Hash(loginRes.RefreshToken)
+	errSelect := db.QueryRowContext(ctx, `SELECT id, user_id, session_id, refresh_hash, created_at, expires_at, revoked_at, replaced_by_id
+				FROM app.refresh_tokens
+				WHERE refresh_hash = $1`, tokenHash).Scan(&token.ID, &token.UserID, &token.SessionID, &token.TokenHash, &token.CreatedAt, &token.ExpiresAt, &token.RevokedAt, &token.ReplacedByID)
+	if errSelect != nil {
+		t.Fatalf("error in getting token from db: %v", errSelect)
+	}
+
+	if token.RevokedAt == nil {
+		t.Errorf("expect that source token will be revoked!")
+	}
+
+	if token.ReplacedByID == nil {
+		t.Errorf("expect that source token will be raplaced!")
+	}
+
+	var tokenNew domain.RefreshToken
+	tokenHash = generator.Hash(successRevoke.RefreshToken)
+	errSelect = db.QueryRowContext(ctx, `SELECT id, user_id, session_id, refresh_hash, created_at, expires_at, revoked_at, replaced_by_id
+				FROM app.refresh_tokens
+				WHERE refresh_hash = $1`, tokenHash).Scan(&tokenNew.ID, &tokenNew.UserID, &tokenNew.SessionID, &tokenNew.TokenHash, &tokenNew.CreatedAt, &tokenNew.ExpiresAt, &tokenNew.RevokedAt, &tokenNew.ReplacedByID)
+	if errSelect != nil {
+		t.Fatalf("error in getting token from db: %v", errSelect)
+	}
+
+	if tokenNew.RevokedAt != nil {
+		t.Errorf("expect that new token will remain active")
+	}
+
+	if *token.ReplacedByID != tokenNew.ID {
+		t.Errorf("recieve: %v, expect: %v", *token.ReplacedByID, tokenNew.ID)
+	}
+}
+
+func TestConcurrentDifferentIdempotencyKeys(t *testing.T) {
+	var wg sync.WaitGroup
+	db := setUpTestDB(t)
+	logger := middleware.New(slog.LevelInfo)
+	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
+	if errL != nil {
+		t.Fatalf("error in creating jwt manager, %v", errL)
+	}
+	generator := auth.NewRefreshTokenManager()
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+
+	route := app.Handler()
+	loginRes := RegisterAndLoginUser(t, route)
+	request := handler.RefreshRequest{RefreshToken: loginRes.RefreshToken}
+	body, mErr := json.Marshal(request)
+	if mErr != nil {
+		t.Fatalf("error in marshalling: %v", mErr)
+	}
+	key1 := uuid.New().String()
+	key2 := uuid.New().String()
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/refresh", bytes.NewBuffer(body))
+	req.Header.Set("Idempotency-Key", key1)
+	res := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPost, "/auth/refresh", bytes.NewBuffer(body))
+	req2.Header.Set("Idempotency-Key", key2)
 	res2 := httptest.NewRecorder()
 
 	start := make(chan struct{})
@@ -132,7 +330,9 @@ func TestCreateTask(t *testing.T) {
 	if errL != nil {
 		log.Fatal("error in creating jwt manager, ", errL)
 	}
-	app := app.NewApplication(db, logger, manager, nil, time.Duration(time.Minute))
+	generator := auth.NewRefreshTokenManager()
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
 
 	route := app.Handler()
 	task, _ := CreateTestTask(t, route)
@@ -166,7 +366,9 @@ func TestGetTaskByID(t *testing.T) {
 	if errL != nil {
 		log.Fatal("error in creating jwt manager, ", errL)
 	}
-	app := app.NewApplication(db, logger, manager, nil, time.Duration(time.Minute))
+	generator := auth.NewRefreshTokenManager()
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
 
 	route := app.Handler()
 	createdTask, tokenHeader := CreateTestTask(t, route)
@@ -214,7 +416,9 @@ func TestGetTaskByIDFromAnotherUser(t *testing.T) {
 	if errL != nil {
 		log.Fatal("error in creating jwt manager, ", errL)
 	}
-	app := app.NewApplication(db, logger, manager, nil, time.Duration(time.Minute))
+	generator := auth.NewRefreshTokenManager()
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
 
 	route := app.Handler()
 	createdTask, tokenHeader1 := CreateTestTask(t, route)
@@ -276,10 +480,12 @@ func TestUpdateTask(t *testing.T) {
 	if errL != nil {
 		log.Fatal("error in creating jwt manager, ", errL)
 	}
-	app := app.NewApplication(db, logger, manager, nil, time.Duration(time.Minute))
+	generator := auth.NewRefreshTokenManager()
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
 
 	route := app.Handler()
-	createdTask, _ := CreateTestTask(t, route)
+	createdTask, header := CreateTestTask(t, route)
 
 	title := "New title"
 	importance := 9
@@ -289,6 +495,7 @@ func TestUpdateTask(t *testing.T) {
 	url := fmt.Sprintf("/tasks/%d", createdTask.ID)
 
 	req := httptest.NewRequest(http.MethodPatch, url, bytes.NewBuffer(body))
+	req.Header.Set("Authorization", header)
 	res := httptest.NewRecorder()
 
 	route.ServeHTTP(res, req)
@@ -344,14 +551,17 @@ func TestDeleteTask(t *testing.T) {
 	if errL != nil {
 		log.Fatal("error in creating jwt manager, ", errL)
 	}
-	app := app.NewApplication(db, logger, manager, nil, time.Duration(time.Minute))
+	generator := auth.NewRefreshTokenManager()
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
 
 	route := app.Handler()
-	createdTask, _ := CreateTestTask(t, route)
+	createdTask, header := CreateTestTask(t, route)
 
 	url := fmt.Sprintf("/tasks/%d", createdTask.ID)
 
 	req := httptest.NewRequest(http.MethodDelete, url, nil)
+	req.Header.Set("Authorization", header)
 	res := httptest.NewRecorder()
 
 	route.ServeHTTP(res, req)
@@ -379,7 +589,8 @@ func TestLogout(t *testing.T) {
 		log.Fatal("error in creating jwt manager, ", errL)
 	}
 	generator := auth.NewRefreshTokenManager()
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour))
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
 
 	route := app.Handler()
 	loginRes := RegisterAndLoginUser(t, route)
@@ -449,7 +660,8 @@ func TestLogoutRevokedToken(t *testing.T) {
 		log.Fatal("error in creating jwt manager, ", errL)
 	}
 	generator := auth.NewRefreshTokenManager()
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour))
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
 
 	route := app.Handler()
 	loginRes := RegisterAndLoginUser(t, route)
@@ -459,7 +671,9 @@ func TestLogoutRevokedToken(t *testing.T) {
 		t.Fatalf("error in marshalling: %v", mErr)
 	}
 
+	key1 := uuid.New().String()
 	req := httptest.NewRequest(http.MethodPost, "/auth/refresh", bytes.NewBuffer(body))
+	req.Header.Set("Idempotency-Key", key1)
 	res := httptest.NewRecorder()
 
 	route.ServeHTTP(res, req)
@@ -486,7 +700,8 @@ func TestLogoutUnknownToken(t *testing.T) {
 		log.Fatal("error in creating jwt manager, ", errL)
 	}
 	generator := auth.NewRefreshTokenManager()
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour))
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
 
 	route := app.Handler()
 	RegisterAndLoginUser(t, route)
@@ -514,7 +729,8 @@ func TestLogoutAll(t *testing.T) {
 		log.Fatal("error in creating jwt manager, ", errL)
 	}
 	generator := auth.NewRefreshTokenManager()
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour))
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
 
 	route := app.Handler()
 	mail := RegisterUser(t, route)
@@ -580,7 +796,8 @@ func TestLogoutAllWithoutAuthentification(t *testing.T) {
 		log.Fatal("error in creating jwt manager, ", errL)
 	}
 	generator := auth.NewRefreshTokenManager()
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour))
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
 
 	route := app.Handler()
 	RegisterAndLoginUser(t, route)
@@ -591,5 +808,167 @@ func TestLogoutAllWithoutAuthentification(t *testing.T) {
 
 	if res.Code != http.StatusUnauthorized {
 		t.Fatalf("recieve: %v, expect: %v", res.Code, http.StatusUnauthorized)
+	}
+}
+
+func TestRotateAndLogoutAllConcurrent(t *testing.T) {
+	var wg sync.WaitGroup
+	db := setUpTestDB(t)
+	logger := middleware.New(slog.LevelInfo)
+	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
+	if errL != nil {
+		log.Fatal("error in creating jwt manager, ", errL)
+	}
+	generator := auth.NewRefreshTokenManager()
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+
+	route := app.Handler()
+	loginRes := RegisterAndLoginUser(t, route)
+	request := handler.RefreshRequest{RefreshToken: loginRes.RefreshToken}
+	body, mErr := json.Marshal(request)
+	if mErr != nil {
+		t.Fatalf("error in marshalling: %v", mErr)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/auth/refresh", bytes.NewBuffer(body))
+	res := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPost, "/auth/logout-all", nil)
+	tokenHeader := fmt.Sprintf("Bearer %v", loginRes.AccessToken)
+	req2.Header.Set("Authorization", tokenHeader)
+	res2 := httptest.NewRecorder()
+
+	start := make(chan struct{})
+	ready := make(chan struct{}, 2)
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ready <- struct{}{}
+		<-start
+		route.ServeHTTP(res, req)
+	}()
+	go func() {
+		defer wg.Done()
+		ready <- struct{}{}
+		<-start
+		route.ServeHTTP(res2, req2)
+	}()
+
+	<-ready
+	<-ready
+	close(start)
+	wg.Wait()
+
+	if res.Code != http.StatusCreated && res.Code != http.StatusBadRequest {
+		t.Fatalf("unexpected rotate status: %v", res.Code)
+	}
+
+	if res2.Code != http.StatusNoContent {
+		t.Fatalf("recieve: %v, expect: %v", res2.Code, http.StatusNoContent)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var userID int64
+	hash := generator.Hash(loginRes.RefreshToken)
+	errSession := db.QueryRowContext(ctx, `SELECT user_id
+				FROM app.refresh_tokens
+				WHERE refresh_hash = $1`, hash).Scan(&userID)
+	if errSession != nil {
+		t.Fatalf("error in getting token session from db: %v", errSession)
+	}
+
+	var count int
+	errSelect := db.QueryRowContext(ctx, `SELECT COUNT(*)revoked_at
+				FROM app.refresh_tokens
+				WHERE user_id = $1 AND revoked_at IS NULL`, userID).Scan(&count)
+	if errSelect != nil {
+		t.Errorf("error in gting count: %v", errSelect)
+	}
+
+	if count != 0 {
+		t.Errorf("recieve:  %v but expect %v", count, 0)
+	}
+}
+
+func TestRotateAndLogoutConcurrent(t *testing.T) {
+	var wg sync.WaitGroup
+	db := setUpTestDB(t)
+	logger := middleware.New(slog.LevelInfo)
+	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
+	if errL != nil {
+		log.Fatal("error in creating jwt manager, ", errL)
+	}
+	generator := auth.NewRefreshTokenManager()
+	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
+	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+
+	route := app.Handler()
+	loginRes := RegisterAndLoginUser(t, route)
+	request := handler.RefreshRequest{RefreshToken: loginRes.RefreshToken}
+	body, mErr := json.Marshal(request)
+	if mErr != nil {
+		t.Fatalf("error in marshalling: %v", mErr)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/auth/refresh", bytes.NewBuffer(body))
+	res := httptest.NewRecorder()
+	req2 := httptest.NewRequest(http.MethodPost, "/auth/logout", bytes.NewBuffer(body))
+	res2 := httptest.NewRecorder()
+
+	start1 := make(chan struct{})
+	start2 := make(chan struct{})
+	ready := make(chan struct{}, 2)
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ready <- struct{}{}
+		<-start1
+		route.ServeHTTP(res, req)
+	}()
+	go func() {
+		defer wg.Done()
+		ready <- struct{}{}
+		<-start2
+		route.ServeHTTP(res2, req2)
+	}()
+
+	<-ready
+	<-ready
+	close(start2)
+	close(start1)
+	wg.Wait()
+
+	if res.Code != http.StatusBadRequest && res.Code != http.StatusCreated {
+		t.Fatalf("ubexpected status in rotation: %v", res.Code)
+	}
+
+	if res2.Code != http.StatusNoContent {
+		t.Fatalf("recieve: %v, expect: %v", res2.Code, http.StatusNoContent)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var userID int64
+	hash := generator.Hash(loginRes.RefreshToken)
+	errSession := db.QueryRowContext(ctx, `SELECT user_id
+				FROM app.refresh_tokens
+				WHERE refresh_hash = $1`, hash).Scan(&userID)
+	if errSession != nil {
+		t.Fatalf("error in getting token session from db: %v", errSession)
+	}
+
+	var count int
+	errSelect := db.QueryRowContext(ctx, `SELECT COUNT(*)revoked_at
+				FROM app.refresh_tokens
+				WHERE user_id = $1 AND revoked_at IS NULL`, userID).Scan(&count)
+	if errSelect != nil {
+		t.Errorf("error in gting count: %v", errSelect)
+	}
+
+	if count != 0 {
+		t.Errorf("recieve:  %v but expect %v", count, 0)
 	}
 }

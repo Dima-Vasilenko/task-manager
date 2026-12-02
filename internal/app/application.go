@@ -11,6 +11,7 @@ import (
 	"github.com/Dima-Vasilenko/task-manager/internal/handler"
 	"github.com/Dima-Vasilenko/task-manager/internal/http/middleware"
 	"github.com/Dima-Vasilenko/task-manager/internal/repository"
+	"github.com/Dima-Vasilenko/task-manager/internal/security"
 	"github.com/Dima-Vasilenko/task-manager/internal/service"
 )
 
@@ -21,7 +22,14 @@ type Application struct {
 	tokenManager    auth.TokenManager
 }
 
-func NewApplication(db *sql.DB, logger *slog.Logger, manager auth.TokenManager, generator auth.RefreshTokenGenerator, ttl time.Duration) *Application {
+func NewApplication(
+	db *sql.DB,
+	logger *slog.Logger,
+	manager auth.TokenManager,
+	generator auth.RefreshTokenGenerator,
+	ttl time.Duration,
+	key string,
+	idempotencyTTL time.Duration) *Application {
 
 	repo := repository.NewTaskRepository(db)
 	taskService := service.NewTaskService(repo)
@@ -29,10 +37,16 @@ func NewApplication(db *sql.DB, logger *slog.Logger, manager auth.TokenManager, 
 	userRepo := repository.NewUserRepository(db)
 	refreshRepo := repository.NewRefreshTokenRepository(db)
 
-	refreshService, err := service.NewRefreshTokenService(refreshRepo, generator, manager, ttl)
+	encryptor, err := security.NewResponseEncryptor(key)
+	if err != nil {
+		log.Fatalf("error in creating encryptor: %v", err)
+	}
+
+	refreshService, err := service.NewRefreshTokenService(refreshRepo, generator, manager, ttl, encryptor, idempotencyTTL)
 	if err != nil {
 		log.Fatalf("error in creating refresh service: %v", err)
 	}
+
 	userService := service.NewUserService(userRepo, manager, refreshService)
 
 	return &Application{

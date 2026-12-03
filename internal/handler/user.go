@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -39,9 +38,9 @@ type UserResponse struct {
 	UpdatedAt time.Time `json:"updated_at,omitempty"`
 }
 
-type LoginRespose struct {
+type LoginResponse struct {
 	AccessToken          string       `json:"access_token"`
-	AccessTokenExpiresAt time.Time    `json:"access_token_espires_at"`
+	AccessTokenExpiresAt time.Time    `json:"access_token_expires_at"`
 	RefreshToken         string       `json:"refresh_token"`
 	TokenType            string       `json:"token_type"`
 	User                 UserResponse `json:"user"`
@@ -90,21 +89,30 @@ func (u *UserHandler) writeJSON(w http.ResponseWriter, status int, data any) err
 	return errWrite
 }
 
-func (u *UserHandler) CreateUserHandler(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
+func (u *UserHandler) decodeJSON(w http.ResponseWriter, r *http.Request, value any) error {
 
 	r.Body = http.MaxBytesReader(w, r.Body, 1_048_576)
 	decoder := json.NewDecoder(r.Body)
 
-	var req CreateUserRequest
-	if err := decoder.Decode(&req); err != nil {
+	if err := decoder.Decode(value); err != nil {
 		http.Error(w, "bad request to decode req", http.StatusBadRequest)
-		return
+		return err
 	}
 
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		http.Error(w, "bad request in decoding", http.StatusBadRequest)
+		return err
+	}
+	return nil
+}
+
+func (u *UserHandler) CreateUserHandler(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	var req CreateUserRequest
+	if err := u.decodeJSON(w, r, &req); err != nil {
+		http.Error(w, "bad request to decode", http.StatusBadRequest)
 		return
 	}
 
@@ -127,7 +135,7 @@ func (u *UserHandler) CreateUserHandler(w http.ResponseWriter, r *http.Request) 
 
 	if err != nil {
 		log.Printf("CreateUserHandler: registration failed: %v", err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
@@ -139,7 +147,7 @@ func (u *UserHandler) CreateUserHandler(w http.ResponseWriter, r *http.Request) 
 	}
 
 	if err := u.writeJSON(w, http.StatusCreated, usResponse); err != nil {
-		log.Printf("Internal server error with code: %v", err)
+		log.Printf("internal server error with code: %v", err)
 		return
 	}
 }
@@ -148,17 +156,9 @@ func (u *UserHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	r.Body = http.MaxBytesReader(w, r.Body, 1_048_576)
-	decoder := json.NewDecoder(r.Body)
-
 	var req LoginUserRequest
-	if err := decoder.Decode(&req); err != nil {
-		http.Error(w, "bad request to decode req", http.StatusBadRequest)
-		return
-	}
-
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		http.Error(w, "bad request in decoding", http.StatusBadRequest)
+	if err := u.decodeJSON(w, r, &req); err != nil {
+		http.Error(w, "bad request to decode", http.StatusBadRequest)
 		return
 	}
 
@@ -179,7 +179,7 @@ func (u *UserHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
@@ -190,7 +190,7 @@ func (u *UserHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: loginResult.User.CreatedAt,
 	}
 
-	loginResponse := LoginRespose{
+	loginResponse := LoginResponse{
 		AccessToken:          loginResult.AccessToken,
 		AccessTokenExpiresAt: loginResult.AccessTokenExpiresAt,
 		RefreshToken:         loginResult.RefreshToken,
@@ -199,7 +199,7 @@ func (u *UserHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := u.writeJSON(w, http.StatusOK, loginResponse); err != nil {
-		log.Printf("Internal server error with code: %v", err)
+		log.Printf("internal server error with code: %v", err)
 		return
 	}
 }
@@ -208,12 +208,9 @@ func (u *UserHandler) RefreshHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	r.Body = http.MaxBytesReader(w, r.Body, 1_048_576)
-	decoder := json.NewDecoder(r.Body)
-
 	var plainRefreshToken RefreshRequest
-	if err := decoder.Decode(&plainRefreshToken); err != nil {
-		http.Error(w, "bad request to decode req", http.StatusBadRequest)
+	if err := u.decodeJSON(w, r, &plainRefreshToken); err != nil {
+		http.Error(w, "bad request to decode", http.StatusBadRequest)
 		return
 	}
 
@@ -222,33 +219,26 @@ func (u *UserHandler) RefreshHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	fmt.Println("ERROR in HANDLER BEFORE: ", err)
 
 	revokeResult, err := u.revokeService.Rotate(ctx, plainRefreshToken.RefreshToken, idempotencyKey)
-	fmt.Println("ERROR in HANDLER: ", err)
 
-	if errors.Is(err, service.ErrInvalidToken) || errors.Is(err, service.ErrInvalidUserID) {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if errors.Is(err, service.ErrInvalidToken) || errors.Is(err, service.ErrSessionRevoked) {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
 
-	if errors.Is(err, service.ErrRequestConflict) {
-		http.Error(w, "bad request", http.StatusBadRequest)
+	if errors.Is(err, service.ErrRequestConflict) || errors.Is(err, service.ErrIdempotencyExpires) {
+		http.Error(w, "request conflict", http.StatusConflict)
 		return
 	}
 
-	if errors.Is(err, service.ErrIdempotencyExpires) {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return
-	}
-
-	if errors.Is(err, service.ErrSessionRevoked) {
+	if errors.Is(err, service.ErrInvalidUserID) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 
 	if err != nil {
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
@@ -260,7 +250,7 @@ func (u *UserHandler) RefreshHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := u.writeJSON(w, http.StatusCreated, revokeResponse); err != nil {
-		log.Printf("Internal server error with code: %v", err)
+		log.Printf("internal server error with code: %v", err)
 		return
 	}
 }
@@ -269,32 +259,20 @@ func (u *UserHandler) LogoutHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	r.Body = http.MaxBytesReader(w, r.Body, 1_048_576)
-	decoder := json.NewDecoder(r.Body)
-
 	var plainRefreshToken RefreshRequest
-	if err := decoder.Decode(&plainRefreshToken); err != nil {
-		http.Error(w, "bad request to decode req", http.StatusBadRequest)
+	if err := u.decodeJSON(w, r, &plainRefreshToken); err != nil {
+		http.Error(w, "bad request to decode", http.StatusBadRequest)
 		return
 	}
-
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		http.Error(w, "bad request in decoding", http.StatusBadRequest)
-		return
-	}
-
-	fmt.Println("OOKKKOOKKK")
 
 	err := u.revokeService.Logout(ctx, plainRefreshToken.RefreshToken)
 	if errors.Is(err, service.ErrInvalidToken) || errors.Is(err, service.ErrInvalidUserID) {
-		http.Error(w, "bad request", http.StatusUnauthorized)
+		http.Error(w, "unathorized", http.StatusUnauthorized)
 		return
 	}
 
-	fmt.Println("ERRR :", err)
-
 	if err != nil {
-		http.Error(w, "not found", http.StatusNotFound)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
@@ -305,9 +283,9 @@ func (u *UserHandler) LogoutAllHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	userID, ok := middleware.GetUerID(ctx)
+	userID, ok := middleware.GetUserID(ctx)
 	if !ok {
-		http.Error(w, "Internal Server error", http.StatusInternalServerError)
+		http.Error(w, "internal Server error", http.StatusInternalServerError)
 		return
 	}
 
@@ -318,7 +296,7 @@ func (u *UserHandler) LogoutAllHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		http.Error(w, "not found", http.StatusNotFound)
+		http.Error(w, "internal Server error", http.StatusInternalServerError)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

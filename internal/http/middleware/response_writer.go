@@ -6,23 +6,23 @@ import (
 
 type responseWriter struct {
 	http.ResponseWriter
-	statusCode int
-	hasWroten  bool
+	statusCode  int
+	wroteHeader bool
 }
 
 func (r *responseWriter) WriteHeader(status int) {
-	if r.hasWroten {
+	if r.wroteHeader {
 		return
 	}
 
-	r.hasWroten = true
+	r.wroteHeader = true
 
 	r.statusCode = status
 	r.ResponseWriter.WriteHeader(status)
 }
 
 func (r *responseWriter) Write(data []byte) (int, error) {
-	if !r.hasWroten {
+	if !r.wroteHeader {
 		r.WriteHeader(http.StatusOK)
 	}
 

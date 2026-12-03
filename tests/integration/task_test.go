@@ -7,11 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -19,22 +16,24 @@ import (
 
 	"github.com/Dima-Vasilenko/task-manager/internal/app"
 	"github.com/Dima-Vasilenko/task-manager/internal/auth"
+	"github.com/Dima-Vasilenko/task-manager/internal/config"
 	"github.com/Dima-Vasilenko/task-manager/internal/domain"
 	"github.com/Dima-Vasilenko/task-manager/internal/handler"
-	"github.com/Dima-Vasilenko/task-manager/internal/http/middleware"
 )
 
 func TestConcurrentIdempotancyRequest(t *testing.T) {
 	var wg sync.WaitGroup
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		log.Fatal("error in creating jwt manager, ", errL)
-	}
+	//key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
 	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
+	}
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 
 	route := app.Handler()
 	loginRes := RegisterAndLoginUser(t, route)
@@ -131,14 +130,15 @@ func TestConcurrentIdempotancyRequest(t *testing.T) {
 
 func TestIdempotencyKeyRequestConflict(t *testing.T) {
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		t.Fatalf("error in creating jwt manager, %v", errL)
-	}
 	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
+	}
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 
 	route := app.Handler()
 	loginRes := RegisterAndLoginUser(t, route)
@@ -172,9 +172,9 @@ func TestIdempotencyKeyRequestConflict(t *testing.T) {
 
 	route.ServeHTTP(res2, req2)
 
-	if res2.Code != http.StatusBadRequest {
+	if res2.Code != http.StatusConflict {
 		if res.Code != http.StatusBadRequest {
-			t.Fatalf("recieve: %v, expect: %v", res2.Code, http.StatusBadRequest)
+			t.Fatalf("recieve: %v, expect: %v", res2.Code, http.StatusConflict)
 		}
 	}
 
@@ -219,14 +219,15 @@ func TestIdempotencyKeyRequestConflict(t *testing.T) {
 func TestConcurrentDifferentIdempotencyKeys(t *testing.T) {
 	var wg sync.WaitGroup
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		t.Fatalf("error in creating jwt manager, %v", errL)
-	}
 	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
+	}
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 
 	route := app.Handler()
 	loginRes := RegisterAndLoginUser(t, route)
@@ -268,20 +269,20 @@ func TestConcurrentDifferentIdempotencyKeys(t *testing.T) {
 	wg.Wait()
 
 	var successRevoke handler.RevokeResponse
-	if res.Code == http.StatusCreated && res2.Code == http.StatusBadRequest {
+	if res.Code == http.StatusCreated && res2.Code == http.StatusUnauthorized {
 		if err := json.NewDecoder(res.Body).Decode(&successRevoke); err != nil {
 			t.Fatalf("error in marshaling success request")
 		}
-		if res2.Code != http.StatusBadRequest {
-			t.Fatalf("recieve: %v, expect: %v", res2.Code, http.StatusBadRequest)
+		if res2.Code != http.StatusUnauthorized {
+			t.Fatalf("recieve: %v, expect: %v", res2.Code, http.StatusUnauthorized)
 		}
 	}
-	if res2.Code == http.StatusCreated && res.Code == http.StatusBadRequest {
+	if res2.Code == http.StatusCreated && res.Code == http.StatusUnauthorized {
 		if err := json.NewDecoder(res2.Body).Decode(&successRevoke); err != nil {
 			t.Fatalf("error in marshaling success request")
 		}
-		if res.Code != http.StatusBadRequest {
-			t.Fatalf("recieve: %v, expect: %v", res.Code, http.StatusBadRequest)
+		if res.Code != http.StatusUnauthorized {
+			t.Fatalf("recieve: %v, expect: %v", res.Code, http.StatusUnauthorized)
 		}
 	}
 
@@ -325,15 +326,14 @@ func TestConcurrentDifferentIdempotencyKeys(t *testing.T) {
 
 func TestCreateTask(t *testing.T) {
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		log.Fatal("error in creating jwt manager, ", errL)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
 	}
-	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
-
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 	route := app.Handler()
 	task, _ := CreateTestTask(t, route)
 	if task.ID <= 0 {
@@ -361,14 +361,14 @@ func TestCreateTask(t *testing.T) {
 
 func TestGetTaskByID(t *testing.T) {
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		log.Fatal("error in creating jwt manager, ", errL)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
 	}
-	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 
 	route := app.Handler()
 	createdTask, tokenHeader := CreateTestTask(t, route)
@@ -398,10 +398,10 @@ func TestGetTaskByID(t *testing.T) {
 	defer cancel()
 
 	var storedTask domain.Task
-	err := db.QueryRowContext(ctx, "SELECT id, title, description, importance, completed FROM app.tasks WHERE id = $1", createdTask.ID).Scan(
+	errDB := db.QueryRowContext(ctx, "SELECT id, title, description, importance, completed FROM app.tasks WHERE id = $1", createdTask.ID).Scan(
 		&storedTask.ID, &storedTask.Title, &storedTask.Description, &storedTask.Importance, &storedTask.Completed)
-	if err != nil {
-		t.Fatalf("error in getting task from db: %v", err)
+	if errDB != nil {
+		t.Fatalf("error in getting task from db: %v", errDB)
 	}
 
 	if storedTask != task {
@@ -411,14 +411,14 @@ func TestGetTaskByID(t *testing.T) {
 
 func TestGetTaskByIDFromAnotherUser(t *testing.T) {
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		log.Fatal("error in creating jwt manager, ", errL)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
 	}
-	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 
 	route := app.Handler()
 	createdTask, tokenHeader1 := CreateTestTask(t, route)
@@ -475,14 +475,14 @@ func TestGetTaskByIDFromAnotherUser(t *testing.T) {
 
 func TestUpdateTask(t *testing.T) {
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		log.Fatal("error in creating jwt manager, ", errL)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
 	}
-	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 
 	route := app.Handler()
 	createdTask, header := CreateTestTask(t, route)
@@ -533,9 +533,9 @@ func TestUpdateTask(t *testing.T) {
 	defer cancel()
 
 	var storedTask domain.Task
-	err := db.QueryRowContext(ctx, "SELECT id, title, description, importance, completed FROM app.tasks WHERE id = $1", createdTask.ID).Scan(
+	errDB := db.QueryRowContext(ctx, "SELECT id, title, description, importance, completed FROM app.tasks WHERE id = $1", createdTask.ID).Scan(
 		&storedTask.ID, &storedTask.Title, &storedTask.Description, &storedTask.Importance, &storedTask.Completed)
-	if err != nil {
+	if errDB != nil {
 		t.Fatalf("error in getting task from db: %v", err)
 	}
 
@@ -546,14 +546,14 @@ func TestUpdateTask(t *testing.T) {
 
 func TestDeleteTask(t *testing.T) {
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		log.Fatal("error in creating jwt manager, ", errL)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
 	}
-	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 
 	route := app.Handler()
 	createdTask, header := CreateTestTask(t, route)
@@ -574,23 +574,24 @@ func TestDeleteTask(t *testing.T) {
 	defer cancel()
 
 	var storedTask domain.Task
-	err := db.QueryRowContext(ctx, "SELECT id, title, description, importance, completed FROM app.tasks WHERE id = $1", createdTask.ID).Scan(
+	errDB := db.QueryRowContext(ctx, "SELECT id, title, description, importance, completed FROM app.tasks WHERE id = $1", createdTask.ID).Scan(
 		&storedTask.ID, &storedTask.Title, &storedTask.Description, &storedTask.Importance, &storedTask.Completed)
-	if !errors.Is(err, sql.ErrNoRows) {
+	if !errors.Is(errDB, sql.ErrNoRows) {
 		t.Fatal("task was not deleted from bd")
 	}
 }
 
 func TestLogout(t *testing.T) {
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		log.Fatal("error in creating jwt manager, ", errL)
-	}
 	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
+	}
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 
 	route := app.Handler()
 	loginRes := RegisterAndLoginUser(t, route)
@@ -654,14 +655,14 @@ func TestLogout(t *testing.T) {
 
 func TestLogoutRevokedToken(t *testing.T) {
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		log.Fatal("error in creating jwt manager, ", errL)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
 	}
-	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 
 	route := app.Handler()
 	loginRes := RegisterAndLoginUser(t, route)
@@ -694,14 +695,14 @@ func TestLogoutRevokedToken(t *testing.T) {
 
 func TestLogoutUnknownToken(t *testing.T) {
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		log.Fatal("error in creating jwt manager, ", errL)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
 	}
-	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 
 	route := app.Handler()
 	RegisterAndLoginUser(t, route)
@@ -723,14 +724,15 @@ func TestLogoutUnknownToken(t *testing.T) {
 
 func TestLogoutAll(t *testing.T) {
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		log.Fatal("error in creating jwt manager, ", errL)
-	}
 	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
+	}
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 
 	route := app.Handler()
 	mail := RegisterUser(t, route)
@@ -790,14 +792,14 @@ func TestLogoutAll(t *testing.T) {
 
 func TestLogoutAllWithoutAuthentification(t *testing.T) {
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		log.Fatal("error in creating jwt manager, ", errL)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
 	}
-	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 
 	route := app.Handler()
 	RegisterAndLoginUser(t, route)
@@ -814,14 +816,15 @@ func TestLogoutAllWithoutAuthentification(t *testing.T) {
 func TestRotateAndLogoutAllConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		log.Fatal("error in creating jwt manager, ", errL)
-	}
 	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
+	}
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 
 	route := app.Handler()
 	loginRes := RegisterAndLoginUser(t, route)
@@ -895,15 +898,15 @@ func TestRotateAndLogoutAllConcurrent(t *testing.T) {
 func TestRotateAndLogoutConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	db := setUpTestDB(t)
-	logger := middleware.New(slog.LevelInfo)
-	manager, errL := auth.NewJWTManager([]byte(os.Getenv("JWT_SECRET")), "task-manager", time.Minute*15)
-	if errL != nil {
-		log.Fatal("error in creating jwt manager, ", errL)
-	}
 	generator := auth.NewRefreshTokenManager()
-	key := "mCyZZ/Ts8sGKECGu8MJ0zlQ3mUQjEUNAeEeIg1uXL8A="
-	app := app.NewApplication(db, logger, manager, generator, time.Duration(time.Hour), key, time.Duration(10*time.Hour))
-
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("confog load: %v", err)
+	}
+	app, err := app.NewApplication(db, cfg)
+	if err != nil {
+		t.Fatalf("app constructing: %v", err)
+	}
 	route := app.Handler()
 	loginRes := RegisterAndLoginUser(t, route)
 	request := handler.RefreshRequest{RefreshToken: loginRes.RefreshToken}

@@ -12,6 +12,10 @@ services:
     environment:
       PORT: 8080
       DATABASE_URL: ${DATABASE_URL_DOCKER}
+      JWT_SECRET: ${JWT_SECRET}
+      REFRESH_TOKEN_TTL: ${REFRESH_TOKEN_TTL}
+      ENCRYPT_KEY: ${ENCRYPT_KEY}
+      IDEMPOTENCY_KEY_TTL: ${IDEMPOTENCY_KEY_TTL}
     
     depends_on:
       migrations:

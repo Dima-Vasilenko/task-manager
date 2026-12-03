@@ -21,7 +21,7 @@ func RecoveryMiddleware(logger *slog.Logger) Middleware {
 						"stack trace", string(debug.Stack()),
 					)
 
-					if !wrappedWriter.hasWroten {
+					if !wrappedWriter.wroteHeader {
 						http.Error(w, "Internal server error", http.StatusInternalServerError)
 						return
 					}

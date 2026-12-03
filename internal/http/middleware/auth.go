@@ -10,7 +10,7 @@ import (
 
 var userIDKey contextKey = "user_id"
 
-func GetUerID(ctx context.Context) (int64, bool) {
+func GetUserID(ctx context.Context) (int64, bool) {
 	id, ok := ctx.Value(userIDKey).(int64)
 	if !ok {
 		return 0, false

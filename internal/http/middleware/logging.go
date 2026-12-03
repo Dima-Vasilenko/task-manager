@@ -24,7 +24,7 @@ func LoggingMiddleware(logger *slog.Logger) Middleware {
 			logger.Info(
 				"request completed",
 				"request_id", requestID,
-				"metod", r.Method,
+				"method", r.Method,
 				"url", r.URL.Path,
 				"status", writer.statusCode,
 				"duration", duration.String(),

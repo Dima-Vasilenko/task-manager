@@ -83,7 +83,7 @@ func RegisterUser(t *testing.T, route http.Handler) string {
 	return user.Email
 }
 
-func LoginUser(t *testing.T, route http.Handler, email string) handler.LoginRespose {
+func LoginUser(t *testing.T, route http.Handler, email string) handler.LoginResponse {
 	t.Helper()
 	payload2 := handler.LoginUserRequest{Email: email, Password: "1234qwer"}
 	body, mErr := json.Marshal(payload2)
@@ -100,7 +100,7 @@ func LoginUser(t *testing.T, route http.Handler, email string) handler.LoginResp
 		t.Fatalf("recieve: %v, expect: %v", res.Code, http.StatusOK)
 	}
 
-	var logUser handler.LoginRespose
+	var logUser handler.LoginResponse
 	if err := json.NewDecoder(res.Body).Decode(&logUser); err != nil {
 		t.Fatalf("не удалось распарсить ответ: %v", err)
 	}
@@ -108,7 +108,7 @@ func LoginUser(t *testing.T, route http.Handler, email string) handler.LoginResp
 	return logUser
 }
 
-func RegisterAndLoginUser(t *testing.T, route http.Handler) handler.LoginRespose {
+func RegisterAndLoginUser(t *testing.T, route http.Handler) handler.LoginResponse {
 	t.Helper()
 	email := fmt.Sprintf("test-%d@gmail.com", time.Now().UnixNano())
 	payload := handler.CreateUserRequest{Username: "Test User", Email: email, Password: "1234qwer"}
@@ -146,7 +146,7 @@ func RegisterAndLoginUser(t *testing.T, route http.Handler) handler.LoginRespose
 		t.Fatalf("recieve: %v, expect: %v", res.Code, http.StatusOK)
 	}
 
-	var logUser handler.LoginRespose
+	var logUser handler.LoginResponse
 	if err := json.NewDecoder(res.Body).Decode(&logUser); err != nil {
 		t.Fatalf("не удалось распарсить ответ: %v", err)
 	}

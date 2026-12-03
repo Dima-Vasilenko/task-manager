@@ -2,12 +2,13 @@ package app
 
 import (
 	"database/sql"
-	"log"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/Dima-Vasilenko/task-manager/internal/auth"
+	"github.com/Dima-Vasilenko/task-manager/internal/config"
 	"github.com/Dima-Vasilenko/task-manager/internal/handler"
 	"github.com/Dima-Vasilenko/task-manager/internal/http/middleware"
 	"github.com/Dima-Vasilenko/task-manager/internal/repository"
@@ -22,14 +23,14 @@ type Application struct {
 	tokenManager    auth.TokenManager
 }
 
-func NewApplication(
-	db *sql.DB,
-	logger *slog.Logger,
-	manager auth.TokenManager,
-	generator auth.RefreshTokenGenerator,
-	ttl time.Duration,
-	key string,
-	idempotencyTTL time.Duration) *Application {
+func NewApplication(db *sql.DB, cfg config.Config) (*Application, error) {
+
+	logger := middleware.New(slog.LevelInfo)
+	manager, err := auth.NewJWTManager([]byte(cfg.JWTSecret), "task-manager", time.Minute*15)
+	if err != nil {
+		return nil, fmt.Errorf("create jwt manager, %v", err)
+	}
+	generator := auth.NewRefreshTokenManager()
 
 	repo := repository.NewTaskRepository(db)
 	taskService := service.NewTaskService(repo)
@@ -37,14 +38,14 @@ func NewApplication(
 	userRepo := repository.NewUserRepository(db)
 	refreshRepo := repository.NewRefreshTokenRepository(db)
 
-	encryptor, err := security.NewResponseEncryptor(key)
+	encryptor, err := security.NewResponseEncryptor(cfg.EncryptionKey)
 	if err != nil {
-		log.Fatalf("error in creating encryptor: %v", err)
+		return nil, fmt.Errorf("error in creating encryptor: %v", err)
 	}
 
-	refreshService, err := service.NewRefreshTokenService(refreshRepo, generator, manager, ttl, encryptor, idempotencyTTL)
+	refreshService, err := service.NewRefreshTokenService(refreshRepo, generator, manager, cfg.TTL, encryptor, cfg.IdempotencyTTL)
 	if err != nil {
-		log.Fatalf("error in creating refresh service: %v", err)
+		return nil, fmt.Errorf("error in creating refresh service: %v", err)
 	}
 
 	userService := service.NewUserService(userRepo, manager, refreshService)
@@ -54,7 +55,7 @@ func NewApplication(
 		registerHandler: handler.NewUserHandler(userService, refreshService),
 		logger:          logger,
 		tokenManager:    manager,
-	}
+	}, nil
 }
 
 func (a *Application) PrivateRoutes() http.Handler {

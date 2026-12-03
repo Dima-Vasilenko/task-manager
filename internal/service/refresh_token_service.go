@@ -204,8 +204,10 @@ func (s *refreshTokenService) Rotate(ctx context.Context, plainToken string, key
 		return TokenPair{}, ErrIdempotencyExpires
 
 	case errors.Is(err, ErrInvalidIdempotencyKey):
+
 		token, err := tokenTx.GetByHashForUpdate(ctx, tokenHash)
 		if err != nil {
+			fmt.Println("Error in searching: %", err)
 			if errors.Is(err, port.ErrRefreshTokenNotFound) {
 				return TokenPair{}, ErrInvalidToken
 			}

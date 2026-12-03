@@ -44,27 +44,27 @@ type UserRepository interface {
 	GetUserByEmail(ctx context.Context, email string) (domain.User, error)
 }
 
-type UserSirvice struct {
+type UserService struct {
 	userRepo            UserRepository
 	tokenManger         auth.TokenManager
 	refreshTokenService RefreshTokenService
 }
 
-func NewUserService(repo UserRepository, manager auth.TokenManager, serv RefreshTokenService) *UserSirvice {
-	return &UserSirvice{
+func NewUserService(repo UserRepository, manager auth.TokenManager, serv RefreshTokenService) *UserService {
+	return &UserService{
 		userRepo:            repo,
 		tokenManger:         manager,
 		refreshTokenService: serv,
 	}
 }
 
-func (us *UserSirvice) Register(ctx context.Context, req domain.RegisterUserParams) (domain.User, error) {
+func (us *UserService) Register(ctx context.Context, req domain.RegisterUserParams) (domain.User, error) {
 	req.Username = strings.TrimSpace(req.Username)
 	if req.Username == "" || len(req.Username) > 50 {
 		return domain.User{}, ErrBadUserRequest
 	}
 
-	req.Email = strings.TrimSpace(req.Email)
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
 	if req.Email == "" || len(req.Email) > 255 {
 		return domain.User{}, ErrBadUserRequest
 	}
@@ -100,8 +100,9 @@ func (us *UserSirvice) Register(ctx context.Context, req domain.RegisterUserPara
 	return user, err
 }
 
-func (us *UserSirvice) Login(ctx context.Context, req domain.LoginUserParams) (LoginResult, error) {
-	if req.Email = strings.TrimSpace(req.Email); req.Email == "" || req.Password == "" {
+func (us *UserService) Login(ctx context.Context, req domain.LoginUserParams) (LoginResult, error) {
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	if req.Email == "" || req.Password == "" || len(req.Password) > 1024 {
 		return LoginResult{}, ErrBadUserRequest
 	}
 

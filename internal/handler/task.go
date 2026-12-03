@@ -67,9 +67,7 @@ func (h *TaskHandler) TaskHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	fmt.Println("In handler")
-
-	userID, ok := middleware.GetUerID(ctx)
+	userID, ok := middleware.GetUserID(ctx)
 	fmt.Println(userID)
 
 	if !ok {
@@ -77,11 +75,9 @@ func (h *TaskHandler) TaskHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fmt.Println("Get user")
-
 	tasks, err := h.service.GetAll(ctx, userID)
-	if errors.Is(err, service.ErrTaskNotFound) {
-		http.Error(w, "tasks not found", http.StatusNotFound)
+	if errors.Is(err, service.ErrIncorrectUserID) {
+		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 
@@ -92,7 +88,7 @@ func (h *TaskHandler) TaskHandler(w http.ResponseWriter, r *http.Request) {
 
 	errWrite := h.writeJSON(w, http.StatusOK, tasks)
 	if errWrite != nil {
-		log.Printf("Internal Server error %v", http.StatusInternalServerError)
+		log.Printf("filed to write resonse %v", errWrite)
 		return
 	}
 }
@@ -101,14 +97,14 @@ func (h *TaskHandler) TaskByIDHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	userID, ok := middleware.GetUerID(ctx)
+	userID, ok := middleware.GetUserID(ctx)
 	if !ok {
 		http.Error(w, "Internal Server error", http.StatusInternalServerError)
 		return
 	}
 
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
+	if err != nil || id <= 0 {
 		http.Error(w, "invalid task id", http.StatusBadRequest)
 		return
 	}
@@ -131,7 +127,7 @@ func (h *TaskHandler) TaskByIDHandler(w http.ResponseWriter, r *http.Request) {
 
 	errW := h.writeJSON(w, http.StatusOK, task)
 	if errW != nil {
-		log.Printf("Internal Server error %v", http.StatusInternalServerError)
+		log.Printf("filed to write resonse %v", errW)
 		return
 	}
 }
@@ -140,7 +136,7 @@ func (h *TaskHandler) CreateTaskHandler(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	userID, ok := middleware.GetUerID(ctx)
+	userID, ok := middleware.GetUserID(ctx)
 	if !ok {
 		http.Error(w, "Internal Server error", http.StatusInternalServerError)
 		return
@@ -172,7 +168,7 @@ func (h *TaskHandler) CreateTaskHandler(w http.ResponseWriter, r *http.Request) 
 
 	err := h.writeJSON(w, http.StatusCreated, task)
 	if err != nil {
-		log.Printf("Internal Server error %v", http.StatusInternalServerError)
+		log.Printf("filed to write resonse %v", err)
 		return
 	}
 }
@@ -181,7 +177,7 @@ func (h *TaskHandler) UpdateTaskHandler(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	userID, ok := middleware.GetUerID(ctx)
+	userID, ok := middleware.GetUserID(ctx)
 	if !ok {
 		http.Error(w, "Internal Server error", http.StatusInternalServerError)
 		return
@@ -207,18 +203,13 @@ func (h *TaskHandler) UpdateTaskHandler(w http.ResponseWriter, r *http.Request) 
 	}
 
 	task, errUpdate := h.service.Update(ctx, id, userID, updateReq)
-	if errors.Is(errUpdate, service.ErrIncorrectTask) {
-		http.Error(w, "incorrect request", http.StatusNotFound)
+	if errors.Is(errUpdate, service.ErrIncorrectTask) || errors.Is(errUpdate, service.ErrTaskNotFound) {
+		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 
-	if errors.Is(errUpdate, service.ErrIncorrectId) {
-		http.Error(w, "incorrect request", http.StatusNotFound)
-		return
-	}
-
-	if errors.Is(errUpdate, service.ErrTaskNotFound) {
-		http.Error(w, "task not found", http.StatusNotFound)
+	if errors.Is(errUpdate, service.ErrIncorrectId) || errors.Is(errUpdate, service.ErrIncorrectUserID) {
+		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 
@@ -229,7 +220,7 @@ func (h *TaskHandler) UpdateTaskHandler(w http.ResponseWriter, r *http.Request) 
 
 	errW := h.writeJSON(w, http.StatusOK, task)
 	if errW != nil {
-		log.Printf("Internal Server error %v", http.StatusInternalServerError)
+		log.Printf("filed to write resonse %v", errW)
 		return
 	}
 }
@@ -238,7 +229,7 @@ func (h *TaskHandler) DeleteTaskHandler(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	userID, ok := middleware.GetUerID(ctx)
+	userID, ok := middleware.GetUserID(ctx)
 	if !ok {
 		http.Error(w, "Internal Server error", http.StatusInternalServerError)
 		return
@@ -276,7 +267,7 @@ func (h *TaskHandler) HealthHandler(w http.ResponseWriter, r *http.Request) {
 
 	err := h.writeJSON(w, http.StatusOK, data)
 	if err != nil {
-		log.Printf("Internal Server error %v", http.StatusInternalServerError)
+		log.Printf("filed to write resonse %v", err)
 		return
 	}
 }
